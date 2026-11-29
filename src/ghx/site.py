@@ -1,0 +1,150 @@
+"""Write the static explorer's data (site/data/data.json) from DuckDB.
+
+Everything is precomputed per repo-month so the page needs no database: exact counts,
+measured LOC and churn, and PR-size quantiles from the (non-automation) PR sample.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .crawl import last_full_month, months
+from .loc import FIRST_MONTH
+from .store import ROOT
+
+SITE_DIR = ROOT / "site"
+STEP_SHARE, STEP_MIN, STEP_SPIKE = 0.05, 20_000, 4  # step change: >=5% of LOC, >=20k lines, >=4x typical month
+
+# per repo-month fields, in output order
+FIELDS = [
+    "loc_code", "loc_all",                       # measured codebase size (month end)
+    "churn_code", "churn_all",                   # gross lines added+deleted on the default branch
+    "net_code",                                  # snapshot-to-snapshot net growth
+    "fp_commits",                                # first-parent commits on the default branch
+    "prs_merged", "prs_opened", "prs_nonauto",   # exact counts (non-automation is estimated)
+    "commits",
+    "pr_med", "pr_p25", "pr_p75", "pr_mean",     # non-automation merged-PR size (lines added+deleted)
+    "pr_n",                                      # PRs in the sample
+    "automation", "ai_share",
+]
+
+
+def _clean(v):
+    if v is None:
+        return None
+    if isinstance(v, float):
+        if math.isnan(v) or math.isinf(v):
+            return None
+        return round(v, 4) if abs(v) < 100 else round(v, 1)
+    return int(v)
+
+
+def build_site(con, out: str | None = None) -> list[Path]:
+    out_dir = Path(out) if out else SITE_DIR / "data"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    end = last_full_month()
+    ms = months(FIRST_MONTH, end)
+    idx = {m: i for i, m in enumerate(ms)}
+
+    repos = con.execute("""
+        SELECT r.repo, r.language, r.stars, r.description, r.created_at, o.name AS org_name,
+               a.ai_pr_share_recent, a.ai_commit_share_recent
+        FROM repos r
+        LEFT JOIN v_repo_acceleration a USING (repo)
+        LEFT JOIN orgs o ON lower(o.login) = lower(split_part(r.repo, '/', 1))
+        WHERE r.selected ORDER BY r.stars DESC""").fetchall()
+
+    rows = con.execute(f"""
+        WITH s AS (
+          SELECT repo, month,
+                 median(additions + deletions)              FILTER (NOT is_automation) AS pr_med,
+                 quantile_cont(additions + deletions, 0.25) FILTER (NOT is_automation) AS pr_p25,
+                 quantile_cont(additions + deletions, 0.75) FILTER (NOT is_automation) AS pr_p75,
+                 avg(additions + deletions)                 FILTER (NOT is_automation) AS pr_mean,
+                 count(*) AS pr_n
+          FROM pr_sample GROUP BY 1, 2
+        )
+        SELECT coalesce(l.repo, v.repo) AS repo, coalesce(l.month, v.month) AS month,
+               l.loc_code, l.loc_all,
+               l.gross_added_code + l.gross_deleted_code AS churn_code,
+               l.gross_added + l.gross_deleted AS churn_all,
+               l.added_code - l.deleted_code AS net_code,
+               l.fp_commits,
+               v.prs_merged, v.prs_opened, v.nonauto_prs_merged_est AS prs_nonauto, v.commits,
+               s.pr_med, s.pr_p25, s.pr_p75, s.pr_mean, s.pr_n,
+               v.automation_share AS automation,
+               greatest(coalesce(v.ai_pr_share, 0), coalesce(v.ai_commit_share, 0)) AS ai_share
+        FROM repo_loc_month l
+        FULL JOIN v_repo_month v ON v.repo = l.repo AND v.month = l.month
+        LEFT JOIN s ON s.repo = coalesce(l.repo, v.repo) AND s.month = coalesce(l.month, v.month)
+        WHERE coalesce(l.month, v.month) BETWEEN DATE '{ms[0]}' AND DATE '{ms[-1]}'
+        """).fetchall()
+
+    series: dict[str, dict[str, list]] = {}
+    for r in rows:
+        repo, m, vals = r[0], r[1], r[2:]
+        s = series.setdefault(repo, {f: [None] * len(ms) for f in FIELDS})
+        i = idx.get(m)
+        if i is None:
+            continue
+        for f, v in zip(FIELDS, vals):
+            s[f][i] = _clean(v)
+    # December 2020 is only a LOC baseline: no PR crawl that month, churn not bucketed
+    for s in series.values():
+        for f in ("churn_code", "churn_all", "net_code", "fp_commits"):
+            s[f][0] = None
+
+    # Step changes: months whose net code change is large relative to the codebase, with the dirs behind them
+    events: dict[str, list] = {}
+    per_repo: dict[str, list] = {}
+    for repo, m, net, loc, top in con.execute("""
+            SELECT repo, month, added_code - deleted_code, loc_code, top_dirs FROM repo_loc_month
+            WHERE month > (SELECT min(month) FROM repo_loc_month) ORDER BY repo, month""").fetchall():
+        if m in idx:
+            per_repo.setdefault(repo, []).append((idx[m], int(net or 0), loc or 0, top))
+    for repo, rows in per_repo.items():
+        for j, (i, net, loc, top) in enumerate(rows):
+            if not loc or abs(net) < max(STEP_SHARE * loc, STEP_MIN):
+                continue
+            # a step is a spike: far above the repo's typical monthly change around it,
+            # so sustained fast growth is not removed as if it were an import
+            around = sorted(abs(r[1]) for r in rows[max(0, j - 6):j + 7] if r[0] != i)
+            typical = around[len(around) // 2] if around else 0
+            if abs(net) >= STEP_SPIKE * max(typical, 1):
+                events.setdefault(repo, []).append([i, net, json.loads(top or "[]")])
+    dirs: dict[str, list] = {}
+    for repo, d, cs, ce, as_, ae in con.execute("""
+            SELECT repo, dir, loc_code_start, loc_code_end, loc_all_start, loc_all_end FROM repo_loc_dir
+            QUALIFY row_number() OVER (PARTITION BY repo ORDER BY greatest(abs(loc_code_end - loc_code_start),
+                                                                       loc_code_end) DESC) <= 15
+            ORDER BY repo, loc_code_end DESC""").fetchall():
+        dirs.setdefault(repo, []).append([d, cs, ce, as_, ae])
+
+    meta = []
+    for repo, lang, stars, desc, created, org_name, ai_pr, ai_c in repos:
+        if repo not in series:
+            continue
+        meta.append({
+            "repo": repo, "org": org_name or repo.split("/")[0], "language": lang or "Other",
+            "stars": stars, "description": (desc or "")[:200],
+            "created": created.date().isoformat() if created else None,
+            "ai_share": _clean(max(ai_pr or 0, ai_c or 0)),
+            "has_loc": any(v is not None for v in series[repo]["loc_code"]),
+        })
+
+    data = {
+        "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "months": [m.isoformat()[:7] for m in ms],
+        "fields": FIELDS,
+        "repos": meta,
+        "series": {m["repo"]: [series[m["repo"]][f] for f in FIELDS] for m in meta},
+        "events": events,
+        "dirs": dirs,
+    }
+    p = out_dir / "data.json"
+    p.write_text(json.dumps(data, separators=(",", ":")))
+    return [p]
+

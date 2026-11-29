@@ -1,0 +1,280 @@
+"""Pilot report: indexed volume trends, AI-marker share, per-repo acceleration."""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.dates as mdates  # noqa: E402
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+
+from .store import ROOT  # noqa: E402
+
+SERIES = ["#257de0", "#f47230", "#00b894", "#6a4ce2", "#ee7fac", "#008a17"]
+TEXT, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
+EVENTS = [
+    (date(2022, 6, 1), "Copilot GA"),
+    (date(2022, 11, 1), "ChatGPT"),
+    (date(2024, 3, 1), "Agentic IDEs"),
+    (date(2025, 5, 1), "Claude Code / Codex /\nCopilot agent GA"),
+]
+BASE_START, BASE_END = date(2021, 1, 1), date(2022, 12, 1)
+
+
+def _style(ax, title: str, ylabel: str) -> None:
+    ax.set_title(title, loc="left", color=TEXT, fontsize=12, fontweight="bold")
+    ax.set_ylabel(ylabel, color=MUTED)
+    ax.grid(axis="y", color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+    for s in ["top", "right"]:
+        ax.spines[s].set_visible(False)
+    for s in ["left", "bottom"]:
+        ax.spines[s].set_color(GRID)
+    ax.tick_params(colors=MUTED, labelsize=9)
+    ax.xaxis.set_major_locator(mdates.YearLocator())
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%Y"))
+    ymax = ax.get_ylim()[1]
+    for d, label in EVENTS:
+        ax.axvline(d, color=MUTED, linewidth=0.8, linestyle=(0, (3, 3)))
+        ax.text(d, ymax, " " + label, color=MUTED, fontsize=7.5, va="top", ha="left")
+
+
+def _save(fig, path: Path) -> None:
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def _trend_excess(months: list[date], vals: np.ndarray) -> tuple[float, float]:
+    """Fit linear trend + month-of-year seasonality on 2021-2024; return (actual, expected) mean of last 6 months."""
+    t = np.array([(m.year - 2021) * 12 + m.month for m in months], dtype=float)
+    X = np.column_stack([t] + [np.array([m.month == k for m in months], dtype=float) for k in range(1, 13)])
+    fit = np.array([m < date(2025, 1, 1) for m in months]) & ~np.isnan(vals)
+    coef, *_ = np.linalg.lstsq(X[fit], vals[fit], rcond=None)
+    last = slice(-6, None)
+    return float(np.nanmean(vals[last])), float(np.mean(X[last] @ coef))
+
+
+GROUP_SQL = """
+  SELECT repo, CASE WHEN greatest(coalesce(ai_pr_share_recent,0), coalesce(ai_commit_share_recent,0)) < 0.01 THEN 'A: <1% markers'
+                    WHEN greatest(coalesce(ai_pr_share_recent,0), coalesce(ai_commit_share_recent,0)) < 0.10 THEN 'B: 1–10% markers'
+                    ELSE 'C: ≥10% markers' END AS g
+  FROM v_repo_acceleration"""
+
+
+def _dose_response(con) -> list[tuple]:
+    """Compare repos by visible AI-marker intensity, Jan–Sep 2026 vs Jan–Sep 2024 (same calendar months)."""
+    return con.execute(f"""
+      WITH grp AS ({GROUP_SQL}),
+      prs AS (SELECT repo, year(month) y, additions + deletions l FROM pr_sample
+              WHERE NOT is_automation AND month(month) <= 9 AND year(month) IN (2024, 2026)),
+      cms AS (SELECT repo, year(month) y, additions + deletions l FROM commit_sample
+              WHERE NOT is_automation AND month(month) <= 9 AND year(month) IN (2024, 2026)),
+      per_repo AS (SELECT repo, median(l) FILTER (y = 2026) m26, median(l) FILTER (y = 2024) m24 FROM prs GROUP BY 1),
+      vol AS (SELECT repo,
+                sum(prs_merged) FILTER (year(month) = 2026)::DOUBLE / nullif(sum(prs_merged) FILTER (year(month) = 2024), 0) mr,
+                sum(commits)    FILTER (year(month) = 2026)::DOUBLE / nullif(sum(commits)    FILTER (year(month) = 2024), 0) cr
+              FROM repo_month WHERE month(month) <= 9 GROUP BY 1)
+      SELECT g.g, count(DISTINCT g.repo),
+        (SELECT median(l) FROM prs p JOIN grp x USING (repo) WHERE x.g = g.g AND y = 2024),
+        (SELECT median(l) FROM prs p JOIN grp x USING (repo) WHERE x.g = g.g AND y = 2026),
+        (SELECT median(l) FROM cms p JOIN grp x USING (repo) WHERE x.g = g.g AND y = 2024),
+        (SELECT median(l) FROM cms p JOIN grp x USING (repo) WHERE x.g = g.g AND y = 2026),
+        median(v.mr), median(v.cr),
+        count(*) FILTER (r.m26 > r.m24),
+        string_agg(DISTINCT split_part(g.repo, '/', 2), ', ')
+      FROM grp g JOIN vol v USING (repo) JOIN per_repo r USING (repo)
+      GROUP BY g.g ORDER BY g.g""").fetchall()
+
+
+def pilot_report(con, out: str | None = None) -> str:
+    out_dir = Path(out) if out else ROOT / "reports" / "pilot"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    n_repos = con.execute("SELECT count(DISTINCT repo) FROM repo_month").fetchone()[0]
+
+    # Per-repo index vs 2021-2022 baseline, then median across repos (robust to giant repos).
+    idx = con.execute(f"""
+        WITH b AS (
+          SELECT repo, avg(nonauto_prs_merged_est) bm, avg(commits) bc, avg(est_pr_lines_changed) bl, avg(prs_opened) bo
+          FROM v_repo_month WHERE month BETWEEN DATE '{BASE_START}' AND DATE '{BASE_END}' GROUP BY repo
+        )
+        SELECT v.month,
+          median(100.0 * v.nonauto_prs_merged_est / nullif(b.bm,0)) AS merged_idx,
+          median(100.0 * v.prs_opened / nullif(b.bo,0)) AS opened_idx,
+          median(100.0 * v.commits    / nullif(b.bc,0)) AS commits_idx,
+          median(100.0 * v.est_pr_lines_changed / nullif(b.bl,0)) AS lines_idx,
+          sum(v.prs_merged) AS merged_total, sum(v.commits) AS commits_total,
+          count(*) AS repos
+        FROM v_repo_month v JOIN b USING (repo) GROUP BY 1 ORDER BY 1
+    """).fetchall()
+    months = [r[0] for r in idx]
+    cols = {k: np.array([np.nan if r[i] is None else r[i] for r in idx], dtype=float)
+            for i, k in enumerate(["_", "merged", "opened", "commits", "lines"]) if k != "_"}
+
+    fig, ax = plt.subplots(figsize=(10, 4.6))
+    for (key, label), c in zip([("merged", "Non-automation merged PRs (est.)"), ("commits", "Commits (default branch)"),
+                                ("lines", "Non-automation PR lines changed (est.)")], SERIES):
+        ax.plot(months, cols[key], color=c, linewidth=2, label=label)
+    ax.axhline(100, color=MUTED, linewidth=0.8)
+    _style(ax, f"Change activity, median across {n_repos} large repos (2021–22 avg = 100)", "Index")
+    ax.legend(frameon=False, fontsize=9, loc="upper left", bbox_to_anchor=(0, -0.08), ncol=3)
+    _save(fig, out_dir / "activity_index.png")
+
+    # AI-marker share over time.
+    ai = con.execute("""
+        SELECT month, sum(ai_prs_sample)::DOUBLE / sum(sample_prs) AS pr_share,
+               sum(ai_commits_sample)::DOUBLE / sum(sample_commits) AS commit_share
+        FROM repo_month GROUP BY 1 ORDER BY 1""").fetchall()
+    fig, ax = plt.subplots(figsize=(10, 4.2))
+    ax.plot([r[0] for r in ai], [100 * (r[1] or 0) for r in ai], color=SERIES[0], linewidth=2, label="Merged PRs")
+    ax.plot([r[0] for r in ai], [100 * (r[2] or 0) for r in ai], color=SERIES[1], linewidth=2, label="Commits")
+    _style(ax, "Share of sampled work carrying a visible AI-agent marker", "% of sample")
+    ax.legend(frameon=False, fontsize=9, loc="upper left", bbox_to_anchor=(0, -0.08), ncol=2)
+    _save(fig, out_dir / "ai_share.png")
+
+    # AI share by agent (PRs + commits pooled), top 5 agents.
+    agents = [r[0] for r in con.execute("""
+        SELECT ai_agent FROM (SELECT ai_agent FROM pr_sample WHERE is_ai UNION ALL
+                              SELECT ai_agent FROM commit_sample WHERE is_ai)
+        GROUP BY 1 ORDER BY count(*) DESC LIMIT 5""").fetchall()]
+    if agents:
+        fig, ax = plt.subplots(figsize=(10, 4.2))
+        tot = dict(con.execute("""SELECT month, sum(sample_prs + sample_commits) FROM repo_month GROUP BY 1""").fetchall())
+        for a, c in zip(agents, SERIES):
+            rows = dict(con.execute("""
+                SELECT month, count(*) FROM (SELECT month FROM pr_sample WHERE ai_agent = ? UNION ALL
+                                             SELECT month FROM commit_sample WHERE ai_agent = ?) GROUP BY 1""",
+                                    [a, a]).fetchall())
+            ax.plot(months, [100 * rows.get(m, 0) / tot[m] if tot.get(m) else np.nan for m in months],
+                    color=c, linewidth=2, label=a)
+        _style(ax, "Visible AI markers by agent (PRs + commits sampled)", "% of sample")
+        ax.legend(frameon=False, fontsize=9, loc="upper left", bbox_to_anchor=(0, -0.08), ncol=len(agents))
+        _save(fig, out_dir / "ai_by_agent.png")
+
+    # PR size over time.
+    size = con.execute("""
+        SELECT month, median(additions + deletions), quantile_cont(additions + deletions, 0.9)
+        FROM pr_sample WHERE NOT is_automation GROUP BY 1 ORDER BY 1""").fetchall()
+    fig, ax = plt.subplots(figsize=(10, 4.2))
+    ax.plot([r[0] for r in size], [r[1] for r in size], color=SERIES[0], linewidth=2, label="Median")
+    ax.plot([r[0] for r in size], [r[2] for r in size], color=SERIES[2], linewidth=2, label="90th percentile")
+    ax.set_yscale("log")
+    _style(ax, "Lines changed per merged PR (non-automation, sampled)", "Lines (log scale)")
+    ax.legend(frameon=False, fontsize=9, loc="upper left", bbox_to_anchor=(0, -0.08), ncol=2)
+    _save(fig, out_dir / "pr_size.png")
+
+    # Acceleration vs AI share, per repo.
+    acc = con.execute("""
+        SELECT repo, nonauto_merged_ratio, commit_ratio, lines_ratio, ai_pr_share_recent, ai_commit_share_recent,
+               merged_recent, merged_base, merged_pr_ratio, automation_share_base
+        FROM v_repo_acceleration ORDER BY nonauto_merged_ratio DESC NULLS LAST""").fetchall()
+    pts = [(r[1], max(r[4] or 0, r[5] or 0)) for r in acc if r[1]]
+    rho = float("nan")
+    if len(pts) > 3:
+        x, y = np.array(pts).T
+        rx, ry = np.argsort(np.argsort(x)), np.argsort(np.argsort(y))
+        rho = float(np.corrcoef(rx, ry)[0, 1])
+        fig, ax = plt.subplots(figsize=(8, 5))
+        ax.scatter(100 * y, x, s=40, color=SERIES[0], edgecolors="white", linewidths=1.5)
+        for r in acc:
+            if r[1] and (r[1] > 1.6 or max(r[4] or 0, r[5] or 0) > 0.15):
+                ax.annotate(r[0].split("/")[1], (100 * max(r[4] or 0, r[5] or 0), r[1]), fontsize=7.5,
+                            color=MUTED, xytext=(4, 2), textcoords="offset points")
+        ax.axhline(1, color=MUTED, linewidth=0.8)
+        ax.set_title(f"PR growth vs AI-marker share per repo (Spearman ρ = {rho:.2f})",
+                     loc="left", color=TEXT, fontsize=11, fontweight="bold")
+        ax.set_xlabel("AI-marked share of recent sample, % (max of PRs, commits)", color=MUTED)
+        ax.set_ylabel("Non-automation merged PRs, last 6 mo ÷ same months 2 yrs earlier", color=MUTED)
+        ax.grid(color=GRID, linewidth=0.8); ax.set_axisbelow(True)
+        for s in ["top", "right"]:
+            ax.spines[s].set_visible(False)
+        _save(fig, out_dir / "acceleration_vs_ai.png")
+
+    # Trend-break test on the median indices.
+    gate = {k: _trend_excess(months, cols[k]) for k in ["merged", "commits", "lines"]}
+
+    # Discovery tables for marker tuning.
+    prefixes = con.execute("""
+        SELECT split_part(head_ref, '/', 1) AS prefix, count(*) n, count(*) FILTER (is_ai) ai
+        FROM pr_sample WHERE month >= DATE '2025-01-01' AND head_ref LIKE '%/%'
+        GROUP BY 1 ORDER BY n DESC LIMIT 15""").fetchall()
+    bots = con.execute("""
+        SELECT author, count(*) n, count(*) FILTER (is_ai) FROM pr_sample WHERE author_type = 'Bot'
+        GROUP BY 1 ORDER BY n DESC LIMIT 15""").fetchall()
+    last = months[-1] if months else None
+
+    def f(v, pct=False):
+        if v is None or (isinstance(v, float) and np.isnan(v)):
+            return "–"
+        return f"{100 * v:.1f}%" if pct else f"{v:.2f}"
+
+    md = [f"# Pilot: AI coding agents and change activity in {n_repos} large repos", "",
+          f"Data through **{last:%b %Y}**. Exact monthly counts from GitHub search and commit history. "
+          "Line counts and AI markers come from a sample of up to 50 merged PRs and 50 commits per repo-month. "
+          "Indexed series are the **median across repos** of each repo's own value relative to its 2021–22 average, "
+          "so a single giant repo cannot dominate.", "",
+          "## Trend-break test (last 6 months vs the 2021–2024 trend + seasonality, extrapolated)", "",
+          "| Series | Actual index | Trend index | Excess over trend |", "|---|---:|---:|---:|"]
+    for k, label in [("merged", "Non-automation merged PRs (est.)"), ("commits", "Commits"), ("lines", "Non-automation PR lines changed (est.)")]:
+        a, t = gate[k]
+        md.append(f"| {label} | {a:.0f} | {t:.0f} | {100 * (a / t - 1):+.0f}% |")
+    dr = _dose_response(con)
+    md += ["", "## Is AI the cause? Dose-response across repos", "",
+           "Repos are grouped by their recent visible AI-marker share (max of PR and commit share, last 6 months). "
+           "Each group is compared on the same calendar months (Jan–Sep) of 2024 and 2026, using non-automation PRs and commits only.", "",
+           "| Group | Repos | Median PR lines 2024 → 2026 | Median commit lines 2024 → 2026 | Merged PRs × | Commits × | Repos with larger PRs | Members |",
+           "|---|---:|---:|---:|---:|---:|---:|---|"]
+    for g, n, p24, p26, c24, c26, mr, cr, up, members in dr:
+        md.append(f"| {g} | {n} | {p24:.0f} → {p26:.0f} ({100 * (p26 / p24 - 1):+.0f}%) | "
+                  f"{c24:.0f} → {c26:.0f} ({100 * (c26 / c24 - 1):+.0f}%) | {mr:.2f} | {cr:.2f} | {up}/{n} | {members} |")
+    md += ["", "Read this as: if AI drove the change, the effect should grow with AI intensity (dose-response). "
+           "Repos with near-zero markers still show some PR-size growth (unmarked AI use, or a general trend), "
+           "so the gap between groups is the stronger evidence, not the absolute growth.",
+           "", "In group C, PRs **without** a visible marker also grew (median 30 → 56 lines), so the jump is repo-wide "
+           "and not just the marked AI PRs entering the sample. That fits heavy unmarked AI use in those repos, "
+           "but selection bias (see caveats) could also produce it."]
+    md += ["", f"Spearman correlation between per-repo non-automation merged-PR growth and recent AI-marker share: **ρ = {rho:.2f}**.", "",
+           "![activity](activity_index.png)", "", "![ai share](ai_share.png)", "",
+           "![ai by agent](ai_by_agent.png)", "", "![pr size](pr_size.png)", "",
+           "![acceleration](acceleration_vs_ai.png)", "",
+           "## Per-repo acceleration (last 6 months vs same months two years earlier)", "",
+           "| Repo | Non-automation merged PRs × | All merged PRs × | Commits × | Lines × | AI PR share | AI commit share | Merged (recent / base) | Base automation |",
+           "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    for r in acc:
+        md.append(f"| [{r[0]}](https://github.com/{r[0]}) | {f(r[1])} | {f(r[8])} | {f(r[2])} | {f(r[3])} | {f(r[4], True)} | "
+                  f"{f(r[5], True)} | {r[6] or 0} / {r[7] or 0} | {f(r[9], True)}{' ⚠' if (r[9] or 0) > 0.5 else ''} |")
+    orgs = con.execute("""
+        SELECT org || CASE WHEN small_base_flag THEN ' ⚠' ELSE '' END, coalesce(name, org), website, nonauto_merged_ratio, lines_ratio, ai_share_recent, ai_velocity_score,
+               left(coalesce(description, ''), 90)
+        FROM org_acceleration ORDER BY ai_velocity_score DESC LIMIT 20""").fetchall()
+    md += ["", "## Organizations ranked by AI velocity", "",
+           "`ai_velocity_score` is the mean percentile rank of non-automation merged-PR growth, PR-lines growth and visible AI share. "
+           "Org type (company vs foundation/community) comes from the org profile; check it before outreach.", "",
+           "| Org | Name | Website | PRs × | Lines × | AI share | Score | Description |", "|---|---|---|---:|---:|---:|---:|---|"]
+    for o, name, web, mr, lr, ai, sc, desc in orgs:
+        md.append(f"| [{o}](https://github.com/{o.split()[0]}) | {name} | {web or ''} | {f(mr)} | {f(lr)} | {f(ai, True)} | {f(sc)} | {desc} |")
+    md += ["", "⚠ = more than half the base-period PRs were automation (dependabot, renovate…); the non-automation columns fall back to all merged PRs and lines are omitted."]
+    md += ["", "## Marker discovery (to tune `ai_markers.py`)", "", "Branch prefixes in merged PRs since 2025:", "",
+           "| Prefix | PRs | AI-flagged |", "|---|---:|---:|"]
+    md += [f"| `{p}/` | {n} | {a} |" for p, n, a in prefixes]
+    md += ["", "Bot PR authors:", "", "| Bot | PRs | AI-flagged |", "|---|---:|---:|"]
+    md += [f"| `{b}` | {n} | {a} |" for b, n, a in bots]
+    md += ["", "## Caveats", "",
+           "- Markers catch only AI use that leaves a trace (agent accounts, agent branch names, tool footers, "
+           "co-author trailers). Most AI-assisted work leaves none, so the AI share is a **floor**.",
+           "- Since the speed fix, PR text markers (e.g. the Claude Code footer) are checked on only 15 of the 50 sampled PRs per month "
+           "(`pr_sample.body_checked`), so the **PR AI share is understated**. Commit share checks every sampled message and is the better gauge.",
+           "- 2023 Copilot hits in PRs are mostly Copilot-written PR *descriptions* (\"Generated by Copilot\"), not code.",
+           "- **Selection bias:** repos were chosen by today's stars. That favors projects whose popularity surged in the AI era "
+           "(n8n, supabase, remotion) and can inflate both acceleration and the growth–AI correlation. Next step: a cohort chosen by 2021–22 PR activity.",
+           "- The repos are top-starred, org-owned, PR-driven codebases created before 2021. That is a fixed cohort, "
+           "not a random sample of GitHub.",
+           "- Non-automation merged PRs = exact merged count × (1 − automation share of the 50-PR sample). Lines changed = median lines per sampled non-automation PR × non-automation merged PRs. The median resists vendored-dependency PRs of millions of lines.",
+           "- Commits count only the default branch. Squash-merge repos record one commit per PR."]
+    path = out_dir / "README.md"
+    path.write_text("\n".join(md) + "\n")
+    return str(path)

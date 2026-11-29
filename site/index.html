@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Codebase growth explorer — 50 large GitHub codebases</title>
+<meta name="description" content="How fast large, real GitHub codebases are growing and changing: measured lines of code, change rate, and PR count × size, 2021–2026.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<div class="viz-root">
+<header class="top">
+  <div>
+    <h1>Codebase growth explorer</h1>
+    <p class="sub" id="subtitle">Measured lines of code, change rate and PR volume in large, org-owned GitHub codebases.</p>
+  </div>
+  <button id="theme" class="ghost" type="button" aria-label="Toggle dark mode">Theme: auto</button>
+</header>
+
+<nav class="filters" aria-label="Filters">
+  <div class="fgroup">
+    <span class="flabel">Range</span>
+    <div class="seg" id="presets">
+      <button data-preset="all">All</button>
+      <button data-preset="2023">Since 2023</button>
+      <button data-preset="24">Last 24 mo</button>
+    </div>
+    <select id="from" aria-label="From month"></select>
+    <span class="dash">–</span>
+    <select id="to" aria-label="To month"></select>
+  </div>
+  <div class="fgroup">
+    <span class="flabel">Languages</span>
+    <details class="dd" id="langdd">
+      <summary id="langsum">All</summary>
+      <div class="ddbody" id="langs"></div>
+    </details>
+  </div>
+  <div class="fgroup">
+    <span class="flabel">Highlight</span>
+    <input id="hlinput" list="repolist" placeholder="Add repo (max 3)…" autocomplete="off">
+    <datalist id="repolist"></datalist>
+    <span id="chips"></span>
+  </div>
+  <div class="fgroup">
+    <span class="flabel">Lines</span>
+    <div class="seg" id="basis">
+      <button data-v="code">Code</button>
+      <button data-v="all">All text</button>
+    </div>
+  </div>
+  <div class="fgroup">
+    <span class="flabel" title="Remove one-off jumps: months whose net code change was ≥5% of the codebase and ≥4× a typical month (repo merges, vendored imports, code generation)">Step changes</span>
+    <div class="seg" id="steps">
+      <button data-v="keep">Keep</button>
+      <button data-v="remove">Remove</button>
+    </div>
+  </div>
+  <div class="fgroup">
+    <span class="flabel">Aggregate</span>
+    <div class="seg" id="agg">
+      <button data-v="median">Median repo</button>
+      <button data-v="total">Total</button>
+    </div>
+  </div>
+  <div class="fgroup">
+    <span class="flabel">Smooth</span>
+    <div class="seg" id="smooth">
+      <button data-v="1">Off</button>
+      <button data-v="3">3 mo</button>
+      <button data-v="6">6 mo</button>
+    </div>
+  </div>
+</nav>
+
+<main>
+  <section class="tiles" id="tiles" aria-label="Headline numbers"></section>
+
+  <section class="card">
+    <h2>1 · How big are the codebases getting?</h2>
+    <p class="take" id="t-loc"></p>
+    <div class="seg small" id="locmode">
+      <button data-v="index">Indexed (start = 100, log)</button>
+      <button data-v="abs">Absolute lines (log)</button>
+    </div>
+    <div class="chart tall" id="c-loc"></div>
+    <p class="note">Grey lines are individual repos (hover for the name, click to highlight). The dark line is the aggregate across the filtered repos. LOC is measured at each month end on the default branch.</p>
+  </section>
+
+  <div class="grid2">
+    <section class="card">
+      <h2>2 · How fast are they growing?</h2>
+      <p class="take" id="t-yoy"></p>
+      <div class="chart" id="c-yoy"></div>
+      <p class="note">Year-over-year change in lines of code. The band spans the middle half of repos (25th–75th percentile).</p>
+    </section>
+    <section class="card">
+      <h2>3 · How much of the code changes each year?</h2>
+      <p class="take" id="t-turn"></p>
+      <div class="chart" id="c-turn"></div>
+      <p class="note">Trailing 12-month churn (lines added + deleted by every default-branch commit) as a share of the codebase. At 100%, a year's changes add up to the size of the whole codebase.</p>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>4 · Change through PRs: count × size</h2>
+    <p class="take" id="t-dec"></p>
+    <div class="chart tall" id="c-dec"></div>
+    <p class="note">Every line is indexed to its average over the first 12 months of the range (= 100) and drawn on a <b>log axis</b>. Because log(count × size) = log(count) + log(size), the gap between the "PR lines" line and the "merged PRs" line is exactly the size effect. "Git churn" is the exact equivalent measured from git, for comparison.</p>
+  </section>
+
+  <div class="grid2">
+    <section class="card">
+      <h2>5 · Did volume come from more PRs or bigger PRs?</h2>
+      <p class="take" id="t-sc"></p>
+      <div class="chart tall" id="c-sc"></div>
+      <p class="note">One dot per repo, comparing the last 12 months of the range to the first 12. Diagonals mark equal total PR lines (×1, ×2, ×4…). Repos to the right got more PRs; repos higher up got bigger PRs. Dot area is proportional to codebase size.</p>
+    </section>
+    <section class="card">
+      <h2>6 · PR size over time</h2>
+      <p class="take" id="t-prs"></p>
+      <div class="chart tall" id="c-prs"></div>
+      <p class="note">Lines added + deleted per merged non-automation PR, from a sample of up to 50 PRs per repo-month. The line is the median repo; the band spans the median repo's 25th–75th percentile PR.</p>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>All repos</h2>
+    <p class="take">Click a column to sort. Click a row to open that repo's detail view below. The ☆ toggles a highlight.</p>
+    <div class="tablewrap"><table id="tbl"></table></div>
+  </section>
+
+  <section class="card" id="detail" hidden>
+    <h2 id="d-title"></h2>
+    <p class="take" id="d-desc"></p>
+    <div class="grid2">
+      <div><h3>Lines of code</h3><div class="chart small" id="d-loc"></div></div>
+      <div><h3>Merged PRs per month</h3><div class="chart small" id="d-prs"></div></div>
+      <div><h3>PR size (median, IQR band)</h3><div class="chart small" id="d-size"></div></div>
+      <div><h3>Git churn per month (lines added + deleted)</h3><div class="chart small" id="d-churn"></div></div>
+    </div>
+    <h3>Count × size, indexed (log axis)</h3>
+    <div class="chart" id="d-dec"></div>
+    <div class="grid2">
+      <div>
+        <h3>Step changes: one-off months with a net code change of ≥5% of the codebase, ≥20k lines and ≥4× the typical month around them</h3>
+        <p class="note">A single-month jump is usually a merge of another repo, a vendored import or a code-generation change, not organic growth. Check these before you read the growth number.</p>
+        <div class="tablewrap short"><table id="d-events"></table></div>
+      </div>
+      <div>
+        <h3>Where the code is: top directories (code lines)</h3>
+        <div class="tablewrap short"><table id="d-dirs"></table></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card method">
+    <h2>Methodology & caveats</h2>
+    <details open>
+      <summary>Where the numbers come from</summary>
+      <ul>
+        <li><b>Repos:</b> 50 large (≥50 MB), PR-driven (≥3k merged PRs), organisation-owned repos created before 2021, one per org.</li>
+        <li><b>Lines of code:</b> measured from a shallow clone of each repo's default branch (a full clone when the shallow history doesn't reach Dec 2020). We take the last first-parent commit of each month and count lines at the Dec 2020 snapshot (diff against the empty tree). Each later month adds that month's snapshot-to-snapshot diff. Binary files are skipped. <b>Excluded</b> from every count: vendored and third-party trees (<code>vendor/</code>, <code>third_party/</code>, <code>3rdparty/</code>, <code>extern(al)/</code>, <code>node_modules/</code>, top-level <code>deps/</code>), lock files, minified bundles, source maps, test snapshots and generated code (<code>generated/</code>, <code>*.pb.go</code>, <code>*_pb2.py</code>…). <b>Code</b> counts source-code file extensions only. <b>All text</b> also counts docs, JSON, YAML and test data.</li>
+        <li><b>Git churn:</b> the sum of lines added + deleted by every first-parent commit on the default branch in a month. Merge commits are diffed against their first parent, so merge-based and squash-based workflows count the same way.</li>
+        <li><b>PR counts:</b> exact monthly opened and merged counts from GitHub search. The "non-automation" count removes the Dependabot, Renovate and similar bot share, estimated from the sample.</li>
+        <li><b>PR size:</b> lines added + deleted for up to 50 merged PRs per repo-month (the first 50 GitHub search results), excluding automation PRs. When a repo merges more than 50 PRs in a month, size is a sample estimate. "PR lines" = non-automation merged PRs × median size, which understates the total because PR sizes are right-skewed. Compare it with the exact git churn line.</li>
+        <li><b>Step changes:</b> a month is flagged as a step change when its net code change is ≥5% of the codebase, ≥20k lines and ≥4× the repo's typical monthly change in the surrounding year. Sustained fast growth is therefore not flagged. These are usually repo merges, vendored imports or regenerated code. "Remove" subtracts those months' net change from LOC and their size from churn, which leaves organic growth. It applies to code lines only.</li>
+        <li><b>Aggregate:</b> "Median repo" takes each repo's own indexed series and plots the median across repos, so one giant repo can't dominate. "Total" sums across repos.</li>
+      </ul>
+    </details>
+    <details>
+      <summary>Caveats</summary>
+      <ul>
+        <li>The repos are popular, surviving projects, a biased sample of GitHub. Moves, renames and monorepo consolidations show up as LOC jumps. Check the detail view before you read one as growth.</li>
+        <li>Default-branch history only. Work on long-lived release branches isn't counted.</li>
+        <li>"All text" includes docs, translations and data files, which can swing by millions of lines (freeCodeCamp's curriculum files, for example). Step-change detection and removal use code lines only, so prefer "Code" for growth comparisons.</li>
+        <li>A file extension is a proxy for "code". Generated code checked in under a normal extension still counts.</li>
+        <li>Data runs to the last full month. The current month is dropped because it's incomplete.</li>
+      </ul>
+    </details>
+    <p class="note" id="gen"></p>
+  </section>
+</main>
+</div>
+</body>
+</html>
