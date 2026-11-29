@@ -91,6 +91,70 @@ def _dose_response(con) -> list[tuple]:
       GROUP BY g.g ORDER BY g.g""").fetchall()
 
 
+def _adoption_md(con) -> list[str]:
+    """Markdown for the AI-adoption section: onset, takeoff, stages, quadrants."""
+    from .adoption import compute
+    from .crawl import last_full_month, months as month_range
+    from .loc import FIRST_MONTH
+
+    ms = month_range(FIRST_MONTH, last_full_month())
+    sel = {r for (r,) in con.execute("SELECT repo FROM repos WHERE selected").fetchall()}
+    a = compute(con, ms)
+    S, A, P = {r: v for r, v in a["summary"].items() if r in sel}, a["aggregate"], a["params"]
+    lab = [m.strftime("%b %Y") for m in ms]
+    n = A["n"]
+    k = [sum(A[g][i] for g in P["agents"]) for i in range(len(ms))]
+    share = [k[i] / n[i] if n[i] else 0 for i in range(len(ms))]
+    pre = sum(k[i] for i, m in enumerate(ms) if m.year <= 2024)
+    takeoff = next((i for i in range(3, len(ms)) if share[i] >= 0.02 and share[i] >= 2 * sum(share[i - 3:i]) / 3), None)
+    onsets = sorted(v["onset"] for v in S.values() if v["onset"])
+    first = sorted(A["agent_first"].items(), key=lambda x: x[1])
+    pct = lambda v: f"{100 * v:.1f}%" if v < 0.1 else f"{100 * v:.0f}%"  # noqa: E731
+    ym = lambda s: date.fromisoformat(s + "-01").strftime("%b %Y")  # noqa: E731
+    yi = {y: next(i for i, m in enumerate(ms) if m.year == y and m.month == 1) for y in (2025, 2026)}
+    md = ["", "## AI adoption: when it started, who is adopting", "",
+          "Built from the coding-agent markers in the PR and commit samples (non-automation only). "
+          "Agent-named markers dated before the agent existed are excluded. "
+          "Interactive version: the **AI adoption** tab of the site.", "",
+          f"- **Before 2025 there is nothing:** {pre} coding markers in 2021–2024 across all sampled PRs and commits.",
+          f"- **First signals:** " + ", ".join(f"{g} {ym(m)}" for g, m in first)
+          + " (month the agent's cumulative markers in the sample reach 3).",
+          f"- **First sustained use:** {ym(onsets[0])}. {len([o for o in onsets if o < '2026'])} repos had passed onset by the end of 2025, "
+          f"{len(onsets)} of {len(S)} by {lab[-1]}. (Onset is dated to the first marked month of the qualifying window, so it can precede an agent's first-seen month.)" if onsets else "- No repo has reached sustained use.",
+          (f"- **Takeoff: {lab[takeoff]}.** The marked share of sampled work went {pct(share[takeoff - 1])} → {pct(share[takeoff])} in one month "
+           f"and reached {pct(share[-1])} by {lab[-1]} (PRs {pct(A['pr_share'][-1] or 0)}, commits {pct(A['commit_share'][-1] or 0)})."
+           if takeoff else ""),
+          f"- **Behaviour moved with it:** the median repo's PR size, indexed to its own 2021–24 average, was "
+          f"{A['size_index'][yi[2025] + 5]:.0f} in Jun 2025 and {A['size_index'][-1]:.0f} in {lab[-1]} "
+          f"(single months are noisy; the site shows a 3-month smooth).", "",
+          "### Adoption stages", "",
+          f"Recent window {ym(P['recent'][0])} – {ym(P['recent'][1])}. *Marker share* is PRs or commits, whichever is higher, "
+          f"with a 90% Wilson interval. *Authors* = distinct people with marked work (an agent bot counts once). "
+          f"Embedded = lower bound ≥{P['embedded'][0]:.0%} and ≥{P['embedded'][1]} authors; "
+          f"Adopting = lower bound ≥{P['adopting'][0]:.0%} and ≥{P['adopting'][1]} authors; "
+          f"Experimenting = sustained onset but below that; None yet = no sustained run "
+          f"(a {P['onset'][0]}-month window with ≥{P['onset'][1]} markers and ≥{P['onset'][2]:.0%} share).", "",
+          "| Stage | Repo | Onset | Marker share [90% CI] | Authors | Top agent | PR size 2024 → 2026 | Quadrant |",
+          "|---|---|---|---:|---:|---|---:|---|"]
+    for r, v in sorted(S.items(), key=lambda x: -x[1]["score"]):
+        sz = f"{v['size_base']:.0f} → {v['size_recent']:.0f} (×{v['size_shift']:.2f})" if v["size_shift"] else "–"
+        md.append(f"| {P['stages'][v['stage']]} | [{r}](https://github.com/{r}) | {ym(v['onset']) if v['onset'] else '–'} | "
+                  f"{pct(v['intensity'])} [{pct(v['lo'])}–{pct(v['hi'])}] {v['source']} | {v['breadth']} | {v['top_agent'] or '–'} | {sz} | {v['quadrant']} |")
+    q = lambda name: sorted(r.split("/")[1] for r, v in S.items() if v["quadrant"] == name)  # noqa: E731
+    ns = P["null_shift"] or {}
+    md += ["", "### Disclosed use vs changed behaviour", "",
+           f"High markers = share ≥{P['quad'][0]:.0%}; changed behaviour = median PR size ≥×{P['quad'][1]} vs the same months of 2024. "
+           f"Before agents, the same two-year ratio ({ym(ns.get('window', ['2022-05'])[0])} → {ym(ns.get('window', [0, '2024-10'])[1])}) "
+           f"had quartiles ×{ns.get('p25')} / ×{ns.get('p50')} / ×{ns.get('p75')}, so a single repo's shift is noisy.", ""]
+    for name, gloss in [("Disclosed adopter", "high markers, bigger PRs"), ("Hidden adopter?", "few markers, but PRs grew: a lead to check, not a finding"),
+                        ("Marker-only", "high markers, PR size flat"), ("Holdout", "few markers, PR size flat")]:
+        md.append(f"- **{name}** ({gloss}, {len(q(name))}): {', '.join(q(name)) or '–'}")
+    md += ["", "Markers measure **disclosure, not use**: autocomplete, chat-assisted edits and agents committing under a human's name "
+           "leave no trace. *None yet* means none visible. Squash merges drop commit trailers, which is why the stage uses "
+           "PRs or commits, whichever shows more."]
+    return md
+
+
 def pilot_report(con, out: str | None = None) -> str:
     out_dir = Path(out) if out else ROOT / "reports" / "pilot"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -223,6 +287,10 @@ def pilot_report(con, out: str | None = None) -> str:
         a, t = gate[k]
         md.append(f"| {label} | {a:.0f} | {t:.0f} | {100 * (a / t - 1):+.0f}% |")
     dr = _dose_response(con)
+    c_un = con.execute(f"""WITH grp AS ({GROUP_SQL})
+        SELECT median(additions + deletions) FILTER (year(month) = 2024), median(additions + deletions) FILTER (year(month) = 2026)
+        FROM pr_sample JOIN grp USING (repo) WHERE grp.g LIKE 'C%' AND NOT is_automation AND NOT is_ai
+          AND month(month) <= 9 AND year(month) IN (2024, 2026)""").fetchone()
     md += ["", "## Is AI the cause? Dose-response across repos", "",
            "Repos are grouped by their recent visible AI-marker share (max of PR and commit share, last 6 months). "
            "Each group is compared on the same calendar months (Jan–Sep) of 2024 and 2026, using non-automation PRs and commits only.", "",
@@ -234,9 +302,10 @@ def pilot_report(con, out: str | None = None) -> str:
     md += ["", "Read this as: if AI drove the change, the effect should grow with AI intensity (dose-response). "
            "Repos with near-zero markers still show some PR-size growth (unmarked AI use, or a general trend), "
            "so the gap between groups is the stronger evidence, not the absolute growth.",
-           "", "In group C, PRs **without** a visible marker also grew (median 30 → 56 lines), so the jump is repo-wide "
+           "", f"In group C, PRs **without** a visible marker also grew (median {c_un[0]:.0f} → {c_un[1]:.0f} lines), so the jump is repo-wide "
            "and not just the marked AI PRs entering the sample. That fits heavy unmarked AI use in those repos, "
            "but selection bias (see caveats) could also produce it."]
+    md += _adoption_md(con)
     md += ["", f"Spearman correlation between per-repo non-automation merged-PR growth and recent AI-marker share: **ρ = {rho:.2f}**.", "",
            "![activity](activity_index.png)", "", "![ai share](ai_share.png)", "",
            "![ai by agent](ai_by_agent.png)", "", "![pr size](pr_size.png)", "",
@@ -268,7 +337,7 @@ def pilot_report(con, out: str | None = None) -> str:
            "co-author trailers). Most AI-assisted work leaves none, so the AI share is a **floor**.",
            "- Since the speed fix, PR text markers (e.g. the Claude Code footer) are checked on only 15 of the 50 sampled PRs per month "
            "(`pr_sample.body_checked`), so the **PR AI share is understated**. Commit share checks every sampled message and is the better gauge.",
-           "- 2023 Copilot hits in PRs are mostly Copilot-written PR *descriptions* (\"Generated by Copilot\"), not code.",
+           "- n8n's `codex/<version>` docs branches and any agent marker dated before the agent shipped are excluded from every AI share.",
            "- **Selection bias:** repos were chosen by today's stars. That favors projects whose popularity surged in the AI era "
            "(n8n, supabase, remotion) and can inflate both acceleration and the growth–AI correlation. Next step: a cohort chosen by 2021–22 PR activity.",
            "- The repos are top-starred, org-owned, PR-driven codebases created before 2021. That is a fixed cohort, "

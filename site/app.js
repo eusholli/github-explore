@@ -6,6 +6,8 @@ const charts = {};
 const S = {                   // UI state (mirrored to the URL hash)
   from: 0, to: 0, langs: null, hl: [], basis: "code", agg: "median", smooth: 3,
   locmode: "index", steps: "keep", sort: "locX", sortDir: -1, detail: null,
+  view: "adoption", ax: "score", align: "calendar", asort: "stage", adir: -1,   // AI-adoption view
+  mapmode: "now", amapcol: "stage", gmapcol: "dgrowth", bametric: "growth",     // codebase map, before/after
 };
 const HL_SLOTS = ["--series-1", "--series-2", "--series-3"];
 let hovered = null;
@@ -233,6 +235,11 @@ function renderTiles(repos) {
 }
 
 function renderLoc(repos) {
+  if (S.locmode === "onset") {
+    $("n-loc").textContent = "Months run relative to each repo's AI onset (0). Grey lines are adopters (hover for the name, click to highlight). The dark line is the median adopter and the dashed line the median repo with no visible AI, aligned to the median onset; each is drawn only where at least 5 repos contribute. Respects the Lines and Step-changes controls.";
+    renderLocOnset(repos); return;
+  }
+  $("n-loc").textContent = "Grey lines are individual repos (hover for the name, click to highlight). The dark line is the aggregate across the filtered repos. Small dots mark each repo's AI onset; highlighted repos get a labelled marker. The shaded area starts at the first sustained AI use in the sample. LOC is measured at each month end on the default branch.";
   const idx = S.locmode === "index";
   const f = idx ? (r) => pos(indexTo(locSeries(r), locSeries(r)[0])) : (r) => pos(locSeries(r));
   let agg;
@@ -248,8 +255,9 @@ function renderLoc(repos) {
   o.tooltip.formatter = ttFormatter(vf);
   o.series = [
     ...spaghetti(repos, f),
-    lineS(aggName, agg, css("--agg"), { id: "agg", lineStyle: { width: 2.5, color: css("--agg") }, endLabel: endLabel(aggName), z: 5 }),
+    lineS(aggName, agg, css("--agg"), { id: "agg", lineStyle: { width: 2.5, color: css("--agg") }, endLabel: endLabel(aggName), z: 5, markArea: aiEra(repos) }),
     ...highlights(f),
+    onsetDots(repos, f),
   ];
   setOpt("c-loc", o);
   const last = agg[agg.length - 1];
@@ -270,8 +278,9 @@ function renderYoy(repos) {
   o.tooltip.formatter = ttFormatter((v) => (v >= 0 ? "+" : "") + v.toFixed(1) + "%");
   o.series = [
     ...bandS("iqr", pct(lo), pct(hi)),
-    lineS("Median repo", pct(med), css("--agg"), { id: "agg", lineStyle: { width: 2.5, color: css("--agg") }, endLabel: endLabel("Median"), z: 5 }),
+    lineS("Median repo", pct(med), css("--agg"), { id: "agg", lineStyle: { width: 2.5, color: css("--agg") }, endLabel: endLabel("Median"), z: 5, markArea: aiEra(repos) }),
     ...highlights((r) => pct(yoySeries(r))),
+    onsetDots(S.hl.filter((r) => repos.includes(r)), (r) => pct(yoySeries(r))),
   ];
   o.yAxis.min = (v) => Math.min(0, Math.floor(v.min / 5) * 5);
   setOpt("c-yoy", o);
@@ -295,8 +304,9 @@ function renderTurnover(repos) {
   o.tooltip.formatter = ttFormatter((v) => v.toFixed(0) + "%");
   o.series = [
     ...bandS("iqr", pct(lo), pct(hi)),
-    lineS("Median repo", pct(med), css("--agg"), { id: "agg", lineStyle: { width: 2.5, color: css("--agg") }, endLabel: endLabel("Median"), z: 5 }),
+    lineS("Median repo", pct(med), css("--agg"), { id: "agg", lineStyle: { width: 2.5, color: css("--agg") }, endLabel: endLabel("Median"), z: 5, markArea: aiEra(repos) }),
     ...highlights((r) => pct(turnoverSeries(r))),
+    onsetDots(S.hl.filter((r) => repos.includes(r)), (r) => pct(turnoverSeries(r))),
   ];
   setOpt("c-turn", o);
   const v = med.filter(num);
@@ -348,8 +358,9 @@ function renderDecomp(repos) {
 }
 
 function repoStats(repos) {
-  const W = windows(), n = S.to - S.from;
+  const W = windows(), n = S.to - S.from, BA = baAll(repos, mapOpts("g"));
   return repos.map((r) => {
+    const b = BA.by[r], use = b && b.adopter && b.ok;
     const l = locSeries(r), d = decompRepo(r);
     const locX = num(l[0]) && num(l[n]) ? l[n] / l[0] : null;
     const meta = D.repos.find((x) => x.repo === r);
@@ -358,6 +369,8 @@ function repoStats(repos) {
       loc0: l[0], loc1: l[n], locX, cagr: num(locX) && n > 0 ? Math.pow(locX, 12 / n) - 1 : null,
       turn: turnoverSeries(r)[n],
       countX: ratio(d.count, W), sizeX: ratio(d.size, W), prodX: ratio(d.prod, W), churnX: ratio(d.churn, W),
+      onset: AS(r) && AS(r).onset ? AS(r).onset : "9999", recentOnset: b && b.adopter && !b.ok,
+      preG: use ? b.preG : null, postG: use ? b.postG : null, dG: use ? b.dG : null,
     };
   });
 }
@@ -449,6 +462,10 @@ const COLS = [
   ["prodX", "PR lines ×", (s) => fmtX(s.prodX)],
   ["churnX", "Git churn ×", (s) => fmtX(s.churnX)],
   ["ai", "AI-marker share", (s) => fmtPctAbs(s.ai)],
+  ["onset", "AI onset", (s) => (s.onset === "9999" ? "–" : ym(s.onset) + (s.recentOnset ? " ·" : ""))],
+  ["preG", "Growth before /yr", (s) => fmtPct(s.preG, 1)],
+  ["postG", "Growth after /yr", (s) => fmtPct(s.postG, 1)],
+  ["dG", "Change", (s) => pp(s.dG)],
 ];
 function renderTable(stats) {
   const t = $("tbl");
@@ -459,7 +476,7 @@ function renderTable(stats) {
   });
   const W = windows();
   const head = COLS.map(([k, label]) => k === "star" ? "<th></th>" :
-    `<th data-k="${k}" class="${S.sort === k ? "sorted" : ""} ${k === "ai" ? "muted" : ""}" title="${k.endsWith("X") ? `last ${W.w} vs first ${W.w} months of range` : ""}">${esc(label)} ${S.sort === k ? `<span class="arr">${S.sortDir < 0 ? "▼" : "▲"}</span>` : ""}</th>`).join("");
+    `<th data-k="${k}" class="${S.sort === k ? "sorted" : ""} ${k === "ai" ? "muted" : ""}" title="${k.endsWith("X") ? `last ${W.w} vs first ${W.w} months of range` : k === "preG" || k === "postG" || k === "dG" ? "annualised code growth before vs after AI onset (≥6 months since onset)" : k === "onset" ? "first month of sustained visible AI use; · = fewer than 6 months ago" : ""}">${esc(label)} ${S.sort === k ? `<span class="arr">${S.sortDir < 0 ? "▼" : "▲"}</span>` : ""}</th>`).join("");
   const body = sorted.map((s) => {
     const c = hlColor(s.repo);
     return `<tr data-repo="${esc(s.repo)}" tabindex="0" class="${S.detail === s.repo ? "sel" : ""}">` + COLS.map(([k, , f]) => {
@@ -513,6 +530,14 @@ function renderDetail() {
   const dec = {};
   for (const k of ["count", "size", "prod", "churn"]) dec[k] = indexTo(p[k], winMean(p[k], W.base));
   setOpt("d-dec", decompOption(dec, "Median PR size"));
+  const oi = onIdx(r);
+  if (oi !== null && oi >= S.from && oi <= S.to) for (const id of ["d-loc", "d-prs", "d-size", "d-churn", "d-dec"]) charts[id].setOption({ series: [{ markLine: {
+    silent: true, symbol: "none", lineStyle: { color: css("--text-primary"), type: "solid", width: 1 },
+    label: { formatter: "AI onset", color: css("--text-primary"), position: "insideEndTop", fontSize: 11 }, data: [{ xAxis: oi - S.from }] } }] });
+  const b = beforeAfter(r, mapOpts("g"), oi);
+  $("d-ai").innerHTML = (AS(r) ? `<span class="stage"><i style="background:${stColor(AS(r).stage)}"></i>${esc(AP().stages[AS(r).stage])}</span> · ` : "") +
+    (oi === null ? "No sustained visible AI use yet." : `AI onset ${esc(ym(M[oi]))}` + (b ? `: code growth ${esc(pctS(b.preG))}/yr in the ${b.kB} months before, ${esc(pctS(b.postG))}/yr since (${esc(pp(b.dG))}); lines changed ÷ size ${esc(fmtPctAbs(b.preC))} → ${esc(fmtPctAbs(b.postC))} /yr${b.ok ? "" : ", too recent to judge"}.` : ".")) +
+    ` <button class="mini" type="button" data-go="adoption" data-repo="${esc(r)}">AI detail →</button>`;
 
   const ev = (D.events[r] || []).filter(([i]) => i >= S.from && i <= S.to);
   $("d-events").innerHTML = ev.length
@@ -557,6 +582,13 @@ function writeHash() {
   if (S.locmode !== "index") p.set("loc", S.locmode);
   if (S.steps !== "keep") p.set("steps", S.steps);
   if (S.detail) p.set("repo", S.detail);
+  if (S.view !== (D.adoption ? "adoption" : "growth")) p.set("view", S.view);
+  if (S.ax !== "score") p.set("ax", S.ax);
+  if (S.align !== "calendar") p.set("align", S.align);
+  if (S.mapmode !== "now") p.set("map", S.mapmode);
+  if (S.amapcol !== "stage") p.set("amc", S.amapcol);
+  if (S.gmapcol !== "dgrowth") p.set("gmc", S.gmapcol);
+  if (S.bametric !== "growth") p.set("ba", S.bametric);
   history.replaceState(null, "", "#" + p.toString());
 }
 function readHash() {
@@ -571,12 +603,34 @@ function readHash() {
   S.basis = p.get("basis") === "all" ? "all" : "code";
   S.agg = p.get("agg") === "total" ? "total" : "median";
   S.smooth = [1, 3, 6].includes(+p.get("smooth")) ? +p.get("smooth") : 3;
-  S.locmode = p.get("loc") === "abs" ? "abs" : "index";
+  S.locmode = ["abs", "onset"].includes(p.get("loc")) ? p.get("loc") : "index";
   S.steps = p.get("steps") === "remove" ? "remove" : "keep";
   S.detail = D.series[p.get("repo")] ? p.get("repo") : null;
+  S.view = p.get("view") === "growth" || !D.adoption ? "growth" : "adoption";
+  S.ax = ["score", "intensity", "breadth", "onset", "size"].includes(p.get("ax")) ? p.get("ax") : "score";
+  S.align = p.get("align") === "onset" ? "onset" : "calendar";
+  S.mapmode = p.get("map") === "ba" ? "ba" : "now";
+  S.amapcol = p.get("amc") === "dgrowth" ? "dgrowth" : "stage";
+  S.gmapcol = p.get("gmc") === "stage" ? "stage" : "dgrowth";
+  S.bametric = p.get("ba") === "churn" ? "churn" : "growth";
 }
 
 function render() {
+  const view = S.view === "adoption" ? "adoption" : "growth", prev = document.querySelector(".viz-root").dataset.view;
+  document.querySelector(".viz-root").dataset.view = view;
+  $("v-growth").hidden = view !== "growth"; $("v-adoption").hidden = view !== "adoption";
+  for (const b of $("tabs").querySelectorAll("button")) { b.classList.toggle("on", b.dataset.v === view); b.setAttribute("aria-selected", b.dataset.v === view); }
+  if (prev !== view) for (const [id, c] of Object.entries(charts)) if ($(id).closest("main") === $("v-" + view)) c.resize();
+  if (view === "adoption") {
+    const pre = S.to === M.length - 1 ? (S.from === 0 ? "all" : M[S.from] === "2023-01" ? "2023" : S.to - S.from === 23 ? "24" : "") : "";
+    for (const b of $("presets").querySelectorAll("button")) b.classList.toggle("on", b.dataset.preset === pre);
+    $("from").value = S.from; $("to").value = S.to;
+    renderChips(); renderLangs(); renderAdoption(); writeHash();
+    return;
+  }
+  renderGrowth();
+}
+function renderGrowth() {
   const repos = scopeRepos().filter((r) => D.repos.find((x) => x.repo === r).has_loc);
   setSeg("basis", S.basis); setSeg("agg", S.agg); setSeg("smooth", S.smooth); setSeg("locmode", S.locmode); setSeg("steps", S.steps);
   for (const b of $("steps").querySelectorAll("button")) b.disabled = S.basis !== "code";
@@ -590,6 +644,7 @@ function render() {
   renderLoc(repos);
   renderYoy(repos);
   renderTurnover(repos);
+  if (D.adoption) { renderMap("g", repos); renderBA(repos); setSeg("g-mapmode", S.mapmode); setSeg("g-mapcol", S.gmapcol); setSeg("g-bametric", S.bametric); }
   renderDecomp(repos);
   const stats = repoStats(repos);
   renderScatter(stats);
@@ -632,6 +687,8 @@ function wire() {
     if (tr) { S.detail = S.detail === tr.dataset.repo ? null : tr.dataset.repo; render(); if (S.detail) $("detail").scrollIntoView({ behavior: "smooth", block: "start" }); }
   };
   $("tbl").onkeydown = (e) => { if (e.key === "Enter" && e.target.matches("tr[data-repo]")) e.target.click(); };
+  $("tabs").onclick = (e) => { const v = e.target.dataset.v; if (!v || v === S.view) return; S.view = v; render(); scrollTo({ top: 0 }); };
+  if (D.adoption) { wireAdoption(); wireMap(); } else $("tabs").hidden = true;
   const themes = ["auto", "light", "dark"];
   $("theme").onclick = () => {
     const cur = document.documentElement.dataset.theme || "auto";

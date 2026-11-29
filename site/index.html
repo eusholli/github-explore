@@ -8,6 +8,8 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js" defer></script>
+<script src="adoption.js" defer></script>
+<script src="map.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -19,6 +21,10 @@
   </div>
   <button id="theme" class="ghost" type="button" aria-label="Toggle dark mode">Theme: auto</button>
 </header>
+<div class="tabs" id="tabs" role="tablist" aria-label="View">
+  <button role="tab" data-v="adoption">AI adoption</button>
+  <button role="tab" data-v="growth">Codebase growth</button>
+</div>
 
 <nav class="filters" aria-label="Filters">
   <div class="fgroup">
@@ -45,28 +51,28 @@
     <datalist id="repolist"></datalist>
     <span id="chips"></span>
   </div>
-  <div class="fgroup">
+  <div class="fgroup growth-only">
     <span class="flabel">Lines</span>
     <div class="seg" id="basis">
       <button data-v="code">Code</button>
       <button data-v="all">All text</button>
     </div>
   </div>
-  <div class="fgroup">
+  <div class="fgroup growth-only">
     <span class="flabel" title="Remove one-off jumps: months whose net code change was ≥5% of the codebase and ≥4× a typical month (repo merges, vendored imports, code generation)">Step changes</span>
     <div class="seg" id="steps">
       <button data-v="keep">Keep</button>
       <button data-v="remove">Remove</button>
     </div>
   </div>
-  <div class="fgroup">
+  <div class="fgroup growth-only">
     <span class="flabel">Aggregate</span>
     <div class="seg" id="agg">
       <button data-v="median">Median repo</button>
       <button data-v="total">Total</button>
     </div>
   </div>
-  <div class="fgroup">
+  <div class="fgroup growth-only">
     <span class="flabel">Smooth</span>
     <div class="seg" id="smooth">
       <button data-v="1">Off</button>
@@ -76,7 +82,7 @@
   </div>
 </nav>
 
-<main>
+<main id="v-growth" hidden>
   <section class="tiles" id="tiles" aria-label="Headline numbers"></section>
 
   <section class="card">
@@ -85,9 +91,10 @@
     <div class="seg small" id="locmode">
       <button data-v="index">Indexed (start = 100, log)</button>
       <button data-v="abs">Absolute lines (log)</button>
+      <button data-v="onset">Aligned to AI onset</button>
     </div>
     <div class="chart tall" id="c-loc"></div>
-    <p class="note">Grey lines are individual repos (hover for the name, click to highlight). The dark line is the aggregate across the filtered repos. LOC is measured at each month end on the default branch.</p>
+    <p class="note" id="n-loc"></p>
   </section>
 
   <div class="grid2">
@@ -105,8 +112,47 @@
     </section>
   </div>
 
+
   <section class="card">
-    <h2>4 · Change through PRs: count × size</h2>
+    <h2>4 · Where each codebase sits: size × lines changed</h2>
+    <p class="take" id="g-t-map"></p>
+    <div class="row">
+      <span class="flabel">Show</span>
+      <div class="seg small" id="g-mapmode">
+        <button data-v="now">Now (last 12 mo)</button>
+        <button data-v="ba">Before → after AI onset</button>
+      </div>
+      <span class="flabel">Colour</span>
+      <div class="seg small" id="g-mapcol">
+        <button data-v="stage">AI stage</button>
+        <button data-v="dgrowth">Growth change after onset</button>
+      </div>
+      <button class="mini" type="button" data-reset="g-map">Reset zoom</button>
+    </div>
+    <div class="legend" id="g-map-legend"></div>
+    <div class="mapwrap">
+      <div class="chart map" id="g-map"></div>
+      <aside class="mapcard" id="g-mapcard" aria-live="polite"></aside>
+    </div>
+    <p class="note" id="g-n-map"></p>
+  </section>
+
+  <section class="card">
+    <h2>5 · Did growth speed up after AI coding started?</h2>
+    <p class="take" id="t-ba"></p>
+    <div class="row">
+      <span class="flabel">Measure</span>
+      <div class="seg small" id="g-bametric">
+        <button data-v="growth">Code growth /yr</button>
+        <button data-v="churn">Lines changed ÷ size /yr</button>
+      </div>
+    </div>
+    <div class="chart" id="c-ba"></div>
+    <p class="note" id="n-ba"></p>
+  </section>
+
+  <section class="card">
+    <h2>6 · Change through PRs: count × size</h2>
     <p class="take" id="t-dec"></p>
     <div class="chart tall" id="c-dec"></div>
     <p class="note">Every line is indexed to its average over the first 12 months of the range (= 100) and drawn on a <b>log axis</b>. Because log(count × size) = log(count) + log(size), the gap between the "PR lines" line and the "merged PRs" line is exactly the size effect. "Git churn" is the exact equivalent measured from git, for comparison.</p>
@@ -114,13 +160,13 @@
 
   <div class="grid2">
     <section class="card">
-      <h2>5 · Did volume come from more PRs or bigger PRs?</h2>
+      <h2>7 · Did volume come from more PRs or bigger PRs?</h2>
       <p class="take" id="t-sc"></p>
       <div class="chart tall" id="c-sc"></div>
       <p class="note">One dot per repo, comparing the last 12 months of the range to the first 12. Diagonals mark equal total PR lines (×1, ×2, ×4…). Repos to the right got more PRs; repos higher up got bigger PRs. Dot area is proportional to codebase size.</p>
     </section>
     <section class="card">
-      <h2>6 · PR size over time</h2>
+      <h2>8 · PR size over time</h2>
       <p class="take" id="t-prs"></p>
       <div class="chart tall" id="c-prs"></div>
       <p class="note">Lines added + deleted per merged non-automation PR, from a sample of up to 50 PRs per repo-month. The line is the median repo; the band spans the median repo's 25th–75th percentile PR.</p>
@@ -136,6 +182,7 @@
   <section class="card" id="detail" hidden>
     <h2 id="d-title"></h2>
     <p class="take" id="d-desc"></p>
+    <p class="take" id="d-ai"></p>
     <div class="grid2">
       <div><h3>Lines of code</h3><div class="chart small" id="d-loc"></div></div>
       <div><h3>Merged PRs per month</h3><div class="chart small" id="d-prs"></div></div>
@@ -168,6 +215,7 @@
         <li><b>PR counts:</b> exact monthly opened and merged counts from GitHub search. The "non-automation" count removes the Dependabot, Renovate and similar bot share, estimated from the sample.</li>
         <li><b>PR size:</b> lines added + deleted for up to 50 merged PRs per repo-month (the first 50 GitHub search results), excluding automation PRs. When a repo merges more than 50 PRs in a month, size is a sample estimate. "PR lines" = non-automation merged PRs × median size, which understates the total because PR sizes are right-skewed. Compare it with the exact git churn line.</li>
         <li><b>Step changes:</b> a month is flagged as a step change when its net code change is ≥5% of the codebase, ≥20k lines and ≥4× the repo's typical monthly change in the surrounding year. Sustained fast growth is therefore not flagged. These are usually repo merges, vendored imports or regenerated code. "Remove" subtracts those months' net change from LOC and their size from churn, which leaves organic growth. It applies to code lines only.</li>
+        <li><b>AI onset</b> is the repo's first month of sustained visible coding-agent use (see the AI adoption tab). <b>Before → after</b> compares onset → the end of the range ("after") with the same number of months, up to 12, ending the month before onset ("before"). Both are annualised. Repos with fewer than 6 months since onset are too recent to judge. Repos with no visible markers are measured around the median adopter onset as a control, so that changes common to the whole sample in 2025–26 aren't credited to AI.</li>
         <li><b>Aggregate:</b> "Median repo" takes each repo's own indexed series and plots the median across repos, so one giant repo can't dominate. "Total" sums across repos.</li>
       </ul>
     </details>
@@ -182,6 +230,128 @@
       </ul>
     </details>
     <p class="note" id="gen"></p>
+  </section>
+</main>
+
+<main id="v-adoption">
+  <section class="tiles" id="a-tiles" aria-label="AI adoption headline numbers"></section>
+
+  <section class="card">
+    <h2>1 · When did AI coding start?</h2>
+    <p class="take" id="a-t-time"></p>
+    <div class="legend" id="a-agents-legend"></div>
+    <div class="chart tall" id="a-time"></div>
+    <p class="note">Share of sampled non-automation merged PRs and default-branch commits that carry a visible coding-agent marker: an agent bot author, an agent branch prefix, or a tool footer or co-author trailer. Bars are stacked by agent. "First seen" in the legend is the month an agent's cumulative markers in the sample first reach 3. That is when it first appeared here, not its launch date.</p>
+  </section>
+
+  <section class="card">
+    <h2>2 · Where each codebase sits: size × lines changed</h2>
+    <p class="take" id="a-t-map"></p>
+    <div class="row">
+      <span class="flabel">Show</span>
+      <div class="seg small" id="a-mapmode">
+        <button data-v="now">Now (last 12 mo)</button>
+        <button data-v="ba">Before → after AI onset</button>
+      </div>
+      <span class="flabel">Colour</span>
+      <div class="seg small" id="a-mapcol">
+        <button data-v="stage">AI stage</button>
+        <button data-v="dgrowth">Growth change after onset</button>
+      </div>
+      <button class="mini" type="button" data-reset="a-map">Reset zoom</button>
+    </div>
+    <div class="legend" id="a-map-legend"></div>
+    <div class="mapwrap">
+      <div class="chart map" id="a-map"></div>
+      <aside class="mapcard" id="a-mapcard" aria-live="polite"></aside>
+    </div>
+    <p class="note" id="a-n-map"></p>
+  </section>
+
+  <div class="grid2">
+    <section class="card">
+      <h2>3 · How many repos have started?</h2>
+      <p class="take" id="a-t-onset"></p>
+      <div class="chart" id="a-onset"></div>
+      <p class="note">A repo counts once it reaches <b>sustained onset</b>: a 3-month window with ≥3 marked items and ≥1% of the sample. A few stray hits don't count.</p>
+    </section>
+    <section class="card">
+      <h2>4 · Did PRs change when markers appeared?</h2>
+      <p class="take" id="a-t-size"></p>
+      <div class="chart" id="a-size"></div>
+      <p class="note">Median non-automation PR size (lines added + deleted) for the median repo. Each repo is indexed to its own 2021–24 average (= 100). This behavioural signal doesn't depend on anyone disclosing AI use.</p>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2>5 · Where is each repo on the adoption path?</h2>
+    <p class="take" id="a-t-strip"></p>
+    <div class="row">
+      <span class="flabel">Position by</span>
+      <div class="seg small" id="a-axis">
+        <button data-v="score">Adoption stage</button>
+        <button data-v="intensity">Marker share</button>
+        <button data-v="breadth">Authors using AI</button>
+        <button data-v="onset">Onset month</button>
+        <button data-v="size">PR-size shift</button>
+      </div>
+    </div>
+    <div class="legend" id="a-stage-legend"></div>
+    <div class="chart" id="a-strip" style="height:300px"></div>
+    <p class="note" id="a-n-strip"></p>
+  </section>
+
+  <section class="card">
+    <h2>6 · Disclosed use vs changed behaviour</h2>
+    <p class="take" id="a-t-quad"></p>
+    <div class="chart tall" id="a-quad"></div>
+    <p class="note" id="a-n-quad"></p>
+  </section>
+
+  <section class="card">
+    <h2>7 · Adoption curves</h2>
+    <p class="take" id="a-t-curves"></p>
+    <div class="row">
+      <span class="flabel">Align by</span>
+      <div class="seg small" id="a-align">
+        <button data-v="calendar">Calendar month</button>
+        <button data-v="onset">Months since onset</button>
+      </div>
+    </div>
+    <div class="chart tall" id="a-curves"></div>
+    <p class="note">Trailing 3-month marker share (PRs and commits pooled) per repo. Grey lines are individual repos (hover for the name, click to highlight). The dark line is the median repo among those that have reached onset. Aligning by onset shows how quickly each repo ramped up after its first sustained use.</p>
+  </section>
+
+  <section class="card">
+    <h2>All repos by adoption</h2>
+    <p class="take">Click a column to sort. Click a row to open that repo's AI detail below. The ☆ toggles a highlight.</p>
+    <div class="tablewrap"><table id="a-tbl"></table></div>
+  </section>
+
+  <section class="card" id="a-detail" hidden>
+    <h2 id="a-d-title"></h2>
+    <p class="take" id="a-d-desc"></p>
+    <div class="mc-btns"><button type="button" id="a-d-go" data-go="growth">Growth detail →</button></div>
+    <div class="grid2">
+      <div><h3>Marked share by agent (% of sampled PRs + commits)</h3><div class="chart small" id="a-d-agents"></div></div>
+      <div><h3>Median non-automation PR size (lines)</h3><div class="chart small" id="a-d-size"></div></div>
+    </div>
+  </section>
+
+  <section class="card method">
+    <h2>How adoption is measured</h2>
+    <ul id="a-method"></ul>
+    <details>
+      <summary>Caveats</summary>
+      <ul>
+        <li><b>Markers measure disclosure, not use.</b> Autocomplete, chat-assisted coding and agents whose output is committed under a human's name leave no trace. Every share here is a lower bound, and "None yet" means "none visible".</li>
+        <li>Squash-merge workflows often drop commit trailers, so commit-level markers undercount in those repos. The stage uses whichever of PRs or commits shows more.</li>
+        <li>Each repo-month samples up to 50 PRs and 50 commits, so small shares are noisy. That's why stage cutoffs use the lower end of a 90% Wilson interval.</li>
+        <li>PR-size shift is noisy per repo (see the pre-agent baseline below the scatter). Treat "hidden adopter?" as a lead to check, not a finding.</li>
+        <li>Some markers changed meaning: n8n's 2021–22 <code>codex/</code> branches were documentation releases, and 2023's "Generated by Copilot" lines were PR summaries. Both are excluded, and agent markers dated before the agent existed are dropped.</li>
+        <li>The sample is 50 popular, surviving, org-owned repos. It is not GitHub at large.</li>
+      </ul>
+    </details>
   </section>
 </main>
 </div>

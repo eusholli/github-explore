@@ -144,6 +144,14 @@ def build_site(con, out: str | None = None) -> list[Path]:
         "events": events,
         "dirs": dirs,
     }
+    from .adoption import compute
+    ad = compute(con, ms)
+    keep = {m["repo"] for m in meta}
+    data["adoption"] = {
+        "series": {r: v for r, v in ad["series"].items() if r in keep},
+        "summary": {r: v for r, v in ad["summary"].items() if r in keep},
+        "aggregate": ad["aggregate"], "params": ad["params"],
+    }
     p = out_dir / "data.json"
     p.write_text(json.dumps(data, separators=(",", ":")))
     return [p]

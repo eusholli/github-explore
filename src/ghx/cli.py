@@ -34,7 +34,9 @@ def main() -> None:
     lo.add_argument("--workers", type=int, default=2)
     lo.add_argument("--redo", action="store_true", help="re-measure repos that are already done")
 
-    sub.add_parser("reclassify", help="re-apply automation-author rules to stored samples")
+    rc = sub.add_parser("reclassify", help="re-apply automation-author rules to stored samples")
+    rc.add_argument("--ai", action="store_true",
+                    help="also re-fetch and re-detect rows hit by changed AI rules (Copilot descriptions, codex/<ver>)")
 
     si = sub.add_parser("site", help="write the static explorer's data to site/data/")
     si.add_argument("--out", default=None)
@@ -75,8 +77,11 @@ def main() -> None:
             con.execute("DELETE FROM repo_loc_month WHERE list_contains(?, repo)", [repos])
         run(con, repos, a.end or last_full_month(), keep=a.keep, workers=a.workers)
     elif a.cmd == "reclassify":
-        from .ai_markers import reclassify_automation
+        from .ai_markers import reclassify_ai, reclassify_automation
         print(f"marked {reclassify_automation(con)} sample rows as automation")
+        if a.ai:
+            from .gh import GraphQL
+            print(f"AI markers re-detected: {reclassify_ai(con, GraphQL())}")
     elif a.cmd == "site":
         from .site import build_site
         for path in build_site(con, a.out):

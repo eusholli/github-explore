@@ -73,8 +73,13 @@ AI_TEXT_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"co-authored-by:\s*openhands", re.I), "openhands"),
     (re.compile(r"co-authored-by:\s*aider", re.I), "aider"),
     (re.compile(r"co-authored-by:\s*gemini", re.I), "gemini"),
-    (re.compile(r"generated (?:with|by) (?:github )?copilot", re.I), "copilot"),
 ]
+
+# Branch names that look like agent prefixes but aren't (n8n's "codex" node-docs release branches).
+NOT_AI_BRANCH = re.compile(r"^codex/\d")
+
+# Markers dated before the agent shipped are name collisions, not AI (OpenAI Codex CLI: Apr 2025).
+AGENT_EARLIEST: dict[str, str] = {"codex": "2025-04-01"}
 
 
 @dataclass(frozen=True)
@@ -107,7 +112,7 @@ def detect(
     if branch:
         b = branch.lower()
         for prefix, agent in AI_BRANCH_PREFIXES.items():
-            if b.startswith(prefix):
+            if b.startswith(prefix) and not NOT_AI_BRANCH.match(b):
                 return Marker(True, False, "branch", agent)
     if text:
         for pat, agent in AI_TEXT_PATTERNS:
@@ -119,6 +124,80 @@ def detect(
     if automation:
         return Marker(False, True, "author", None)
     return NONE
+
+
+def reclassify_ai(con, gql, batch: int = 40) -> dict[str, int]:
+    """Re-detect stored rows whose marker depends on rules that changed (Copilot text markers,
+    codex/<version> branches). Bodies and messages aren't stored, so those rows are re-fetched."""
+    prs = con.execute(r"""SELECT repo, number FROM pr_sample
+        WHERE (ai_agent = 'copilot' AND ai_kind = 'text')
+           OR (ai_kind = 'branch' AND regexp_matches(lower(head_ref), '^codex/\d'))
+        ORDER BY repo, number""").fetchall()
+    cms = con.execute("""SELECT repo, oid FROM commit_sample
+        WHERE ai_agent = 'copilot' AND ai_kind = 'text' ORDER BY repo, oid""").fetchall()
+    changed = {"prs": 0, "commits": 0}
+    touched: set[tuple] = set()
+
+    def chunks(rows):
+        by: dict[str, list] = {}
+        for repo, key in rows:
+            by.setdefault(repo, []).append(key)
+        for repo, keys in by.items():
+            for i in range(0, len(keys), batch):
+                yield repo, keys[i:i + batch]
+
+    for repo, nums in chunks(prs):
+        owner, name = repo.split("/", 1)
+        q = "query { {RATE} r: repository(owner: \"%s\", name: \"%s\") { %s } }" % (owner, name, " ".join(
+            f"p{n}: pullRequest(number: {n}) {{ body headRefName author {{ login __typename }} }}" for n in nums))
+        r = (gql.query(q).get("r") or {})
+        for n in nums:
+            p = r.get(f"p{n}")
+            if not p:
+                continue
+            a = p.get("author") or {}
+            mk = detect(a.get("login"), a.get("__typename"), p.get("headRefName"), p.get("body"))
+            n_up = con.execute("""UPDATE pr_sample SET is_ai = ?, is_automation = ?, ai_kind = ?, ai_agent = ?,
+                    body_checked = TRUE
+                WHERE repo = ? AND number = ? AND (is_ai IS DISTINCT FROM ? OR ai_kind IS DISTINCT FROM ?)
+                RETURNING month""", [mk.is_ai, mk.is_automation, mk.kind, mk.agent, repo, n, mk.is_ai, mk.kind]).fetchall()
+            changed["prs"] += len(n_up)
+            touched.update((repo, m) for (m,) in n_up)
+
+    for repo, oids in chunks(cms):
+        owner, name = repo.split("/", 1)
+        q = "query { {RATE} r: repository(owner: \"%s\", name: \"%s\") { %s } }" % (owner, name, " ".join(
+            f'c{i}: object(oid: "{o}") {{ ... on Commit {{ message author {{ name email user {{ login }} }} }} }}'
+            for i, o in enumerate(oids)))
+        r = (gql.query(q).get("r") or {})
+        for i, o in enumerate(oids):
+            c = r.get(f"c{i}")
+            if not c:
+                continue
+            au = c.get("author") or {}
+            mk = detect((au.get("user") or {}).get("login"), None, None,
+                        (c.get("message") or "") + "\n" + (au.get("email") or ""), au.get("name"))
+            n_up = con.execute("""UPDATE commit_sample SET is_ai = ?, is_automation = ?, ai_kind = ?, ai_agent = ?
+                WHERE repo = ? AND oid = ? AND (is_ai IS DISTINCT FROM ? OR ai_kind IS DISTINCT FROM ?)
+                RETURNING month""", [mk.is_ai, mk.is_automation, mk.kind, mk.agent, repo, o, mk.is_ai, mk.kind]).fetchall()
+            changed["commits"] += len(n_up)
+            touched.update((repo, m) for (m,) in n_up)
+
+    # an agent can't leave a marker before it existed (n8n's 2021-22 "codex/" docs branches)
+    for table in ("pr_sample", "commit_sample"):
+        for agent, first in AGENT_EARLIEST.items():
+            rows = con.execute(f"""UPDATE {table} SET is_ai = FALSE, ai_kind = 'prelaunch'
+                WHERE is_ai AND ai_agent = ? AND month < ?::DATE RETURNING repo, month""", [agent, first]).fetchall()
+            changed["prs" if table == "pr_sample" else "commits"] += len(rows)
+            touched.update(rows)
+
+    # keep repo_month's AI counts in step with the samples
+    con.execute("""UPDATE repo_month rm SET
+            ai_prs_sample = coalesce((SELECT sum(is_ai::INT) FROM pr_sample p WHERE p.repo = rm.repo AND p.month = rm.month), 0),
+            ai_commits_sample = coalesce((SELECT sum(is_ai::INT) FROM commit_sample c WHERE c.repo = rm.repo AND c.month = rm.month), 0)""")
+    changed["repo_months"] = len(touched)
+    changed["candidates"] = len(prs) + len(cms)
+    return changed
 
 
 def reclassify_automation(con) -> int:
