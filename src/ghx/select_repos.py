@@ -30,7 +30,7 @@ EXCLUDE = {"iptv-org/iptv", "github/gitignore", "public-apis/public-apis", "Eboo
            "TheAlgorithms/Python", "TheAlgorithms/Java", "jwasham/coding-interview-university", "kamranahmedse/developer-roadmap",
            "DefinitelyTyped/DefinitelyTyped", "Homebrew/homebrew-core", "Homebrew/homebrew-cask", "microsoft/winget-pkgs",
            "nixos/nixpkgs", "NixOS/nixpkgs", "conda-forge/staged-recipes", "flathub/flathub", "mdn/content",
-           "github/docs", "MicrosoftDocs/azure-docs"}
+           "github/docs", "MicrosoftDocs/azure-docs", "doocs/leetcode", "OI-wiki/OI-wiki"}
 
 NON_CODE_LANGS = {None, "Markdown", "TeX", "HTML", "Jupyter Notebook", "CSS"}
 

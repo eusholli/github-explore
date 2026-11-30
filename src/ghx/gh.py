@@ -21,12 +21,13 @@ def token() -> str:
 
 
 class GraphQL:
-    def __init__(self, min_remaining: int = 100):
+    def __init__(self, min_remaining: int | None = None):
         self.client = httpx.Client(
             headers={"Authorization": f"bearer {token()}", "User-Agent": "ghx-research"},
             timeout=httpx.Timeout(90.0),
         )
-        self.min_remaining = min_remaining
+        # Points left untouched for other use of the token (GHX_RESERVE, default 100).
+        self.min_remaining = min_remaining if min_remaining is not None else int(os.environ.get("GHX_RESERVE", 100))
         self.lock = threading.Lock()
         self.remaining: int | None = None
         self.reset_at: datetime | None = None

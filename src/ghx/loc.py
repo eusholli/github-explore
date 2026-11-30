@@ -39,12 +39,24 @@ EXCLUDE_GLOBS = [
 ]
 PATHSPECS = [f":(exclude,glob){g}" for g in EXCLUDE_GLOBS]
 
+# Repo-specific vendored trees whose folder names are too generic to exclude globally.
+REPO_EXCLUDE_GLOBS: dict[str, list[str]] = {
+    "ClickHouse/ClickHouse": ["contrib/**", "base/poco/**"],  # third-party libs, vendored Poco
+}
+
+
+def pathspecs(repo_dir: Path) -> list[str]:
+    """Exclude pathspecs for a clone (clone dirs are named owner__name)."""
+    repo = repo_dir.name.replace("__", "/", 1)
+    return PATHSPECS + [f":(exclude,glob){g}" for g in REPO_EXCLUDE_GLOBS.get(repo, [])]
+
 CODE_EXT = {
     "py", "pyi", "pyx", "pxd", "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "go", "rs",
     "c", "h", "cc", "cpp", "cxx", "hpp", "hh", "hxx", "inl", "ipp", "m", "mm", "cu", "cuh", "s", "asm",
     "swift", "java", "kt", "kts", "scala", "groovy", "rb", "php", "cs", "fs", "lua", "vim", "el",
     "sh", "bash", "zsh", "fish", "ps1", "gd", "dart", "svelte", "vue", "astro", "css", "scss", "sass", "less",
-    "sql", "proto", "cmake", "zig", "r", "jl", "ex", "exs", "erl", "hs", "ml", "mli", "clj",
+    "sql", "proto", "cmake", "zig", "r", "jl", "ex", "exs", "erl", "hs", "ml", "mli", "clj", "cljs", "cljc",
+    "v", "sol",
     "glsl", "hlsl", "wgsl", "metal", "td", "ll", "mlir", "gn", "gni", "bzl", "nix", "tf",
 }
 CODE_NAMES = {"makefile", "cmakelists.txt", "dockerfile", "build", "build.bazel", "rakefile", "meson.build"}
@@ -141,7 +153,7 @@ def clone(repo: str, dest: Path, full: bool = False) -> None:
 
 def _diff(repo_dir: Path, a: str, b: str) -> Delta:
     return parse_numstat_z(_git(repo_dir, "-c", "core.quotepath=off", "diff", "--numstat", "-z", "-M",
-                                a, b, "--", *PATHSPECS))
+                                a, b, "--", *pathspecs(repo_dir)))
 
 
 def _ts(d: date) -> str:
@@ -198,7 +210,7 @@ def _gross(repo_dir: Path, out: list[Month]) -> None:
     since, until = out[0].month, _next_month(out[-1].month)
     raw = _git(repo_dir, "-c", "core.quotepath=off", "log", "--first-parent", "--diff-merges=first-parent",
                "--numstat", "-z", "--format=%x01%ct", f"--since={_ts(since)}", f"--until={_ts(until)}",
-               "HEAD", "--", *PATHSPECS)
+               "HEAD", "--", *pathspecs(repo_dir))
     for chunk in raw.split(b"\x01")[1:]:
         head, _, body = chunk.partition(b"\n")
         ts = int(head.strip(b"\0").strip() or 0)

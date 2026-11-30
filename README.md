@@ -10,7 +10,7 @@ The results are published as an interactive static site in `site/`.
 ```bash
 uv sync
 uv run ghx discover            # GitHub search sliced by star range, about 5k candidates
-uv run ghx select --n 50       # large (>=50 MB), PR-driven (>=3k merged), org-owned, pre-2021, one repo per org
+uv run ghx select --n 200      # top-n by stars among large (>=50 MB), PR-driven (>=3k merged), org-owned, pre-2021, one repo per org
 uv run ghx crawl --from 2021-01  # exact monthly counts + 50 PR / 50 commit samples per repo-month (resumable)
 uv run ghx loc                 # shallow-clone each repo, measure month-end LOC + exact churn, delete the clone
 uv run ghx site                # site/data/data.json for the static explorer

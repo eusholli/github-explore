@@ -6,3 +6,4 @@ data/*.duckdb.wal
 data/cache/
 data/clones/
 .pytest_cache/
+data/*.log

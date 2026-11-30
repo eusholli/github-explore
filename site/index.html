@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Codebase growth explorer — 50 large GitHub codebases</title>
+<title>Codebase growth explorer — large GitHub codebases</title>
 <meta name="description" content="How fast large, real GitHub codebases are growing and changing: measured lines of code, change rate, and PR count × size, 2021–2026.">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
@@ -209,7 +209,7 @@
     <details open>
       <summary>Where the numbers come from</summary>
       <ul>
-        <li><b>Repos:</b> 50 large (≥50 MB), PR-driven (≥3k merged PRs), organisation-owned repos created before 2021, one per org.</li>
+        <li><b>Repos:</b> the most-starred large (≥50 MB), PR-driven (≥3k merged PRs), organisation-owned repos created before 2021, one per org, added in cohorts of 50 by star rank.</li>
         <li><b>Lines of code:</b> measured from a shallow clone of each repo's default branch (a full clone when the shallow history doesn't reach Dec 2020). We take the last first-parent commit of each month and count lines at the Dec 2020 snapshot (diff against the empty tree). Each later month adds that month's snapshot-to-snapshot diff. Binary files are skipped. <b>Excluded</b> from every count: vendored and third-party trees (<code>vendor/</code>, <code>third_party/</code>, <code>3rdparty/</code>, <code>extern(al)/</code>, <code>node_modules/</code>, top-level <code>deps/</code>), lock files, minified bundles, source maps, test snapshots and generated code (<code>generated/</code>, <code>*.pb.go</code>, <code>*_pb2.py</code>…). <b>Code</b> counts source-code file extensions only. <b>All text</b> also counts docs, JSON, YAML and test data.</li>
         <li><b>Git churn:</b> the sum of lines added + deleted by every first-parent commit on the default branch in a month. Merge commits are diffed against their first parent, so merge-based and squash-based workflows count the same way.</li>
         <li><b>PR counts:</b> exact monthly opened and merged counts from GitHub search. The "non-automation" count removes the Dependabot, Renovate and similar bot share, estimated from the sample.</li>
