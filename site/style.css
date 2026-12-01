@@ -261,3 +261,7 @@ td .key { display: inline-block; width: 12px; height: 2px; vertical-align: middl
 .doc hr { border: 0; border-top: 1px solid var(--border); margin: 32px 0; }
 .doc .back { font-size: 13px; }
 .top .links { display: flex; gap: 10px; align-items: center; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* repo with an explanatory note (rename, codebase reset): hover the name to read it */
+a.noted::after { content: " †"; color: var(--text-secondary); }

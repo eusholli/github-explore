@@ -40,6 +40,12 @@ def main() -> None:
 
     si = sub.add_parser("site", help="write the static explorer's data to site/data/")
     si.add_argument("--out", default=None)
+    si.add_argument("--agent-only", action="store_true",
+                    help="only rebuild the agent-readable files (pre-rendered text, llms.txt, repos.csv, data README) "
+                         "from the existing site/, without the database")
+    si.add_argument("--no-prerender", action="store_true", help="skip the headless-Chrome pre-render of index.html")
+    si.add_argument("--base-url", default=None, help="absolute site URL for sitemap/JSON-LD (default $GHX_SITE_URL "
+                                                     "or the GitHub Pages URL)")
 
     sub.add_parser("orgs", help="fetch org profiles for selected repos")
     r = sub.add_parser("report", help="write the pilot report to reports/pilot")
@@ -84,8 +90,14 @@ def main() -> None:
             from .gh import GraphQL
             print(f"AI markers re-detected: {reclassify_ai(con, GraphQL())}")
     elif a.cmd == "site":
-        from .site import build_site
-        for path in build_site(con, a.out):
+        if a.agent_only:
+            from .agent import build_agent_files
+            from .site import SITE_DIR, build_summary
+            paths = build_summary(SITE_DIR) + build_agent_files(SITE_DIR, a.base_url, not a.no_prerender)
+        else:
+            from .site import build_site
+            paths = build_site(con, a.out, a.base_url, not a.no_prerender)
+        for path in paths:
             print(path)
     elif a.cmd == "orgs":
         from .gh import GraphQL

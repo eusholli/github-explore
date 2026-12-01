@@ -1,0 +1,56 @@
+# Codebase growth explorer: large GitHub codebases in the age of coding agents
+
+> Measured lines of code, change rate, PR volume and visible coding-agent use in 150 of GitHub's largest, most-used organisation-owned codebases, monthly from 2021-01 to 2026-10 (lines-of-code baseline 2020-12). Generated 2026-12-01.
+
+## The short version
+
+For four years, big established codebases grew at a steady pace. You could predict it from the year before. That changed in 2025, and sharply from February 2026, when coding agents moved from experiment to everyday use. Repos that adopted agents began growing and changing much faster than peers that had not yet adopted. Most of the extra activity takes the form of bigger changes, not more of them.
+
+This is not one uniform shift. A few company-run product repos account for much of it, while foundations and big-tech-maintained projects have moved far less. Some of what we see should worry maintainers as much as it encourages them:
+
+- There is much more code to review.
+- Test code has grown twice as fast as source.
+- Codebases are being added to far more than they are being rewritten.
+- The usual ways of measuring all this, including whether AI was involved, are starting to break.
+
+## Headline numbers: AI adoption (default view, all repos)
+
+- Sustained AI coding began: **Mar 2025** (first repo · 3 repos by Mar 2025)
+- Takeoff: **Feb 2026** (marked share 4.2%, over 2× its prior 3-month average (1.3%))
+- Marked share, Oct 2026: **13%** (PRs 9.8% · commits 16%)
+- Repos with sustained use: **118 / 150** (32 with no visible use yet)
+- Adopting or embedded: **57** (24 embedded · 33 adopting · 61 experimenting)
+- Median PR size: **×1.72** (median repo, last 6 mo vs its 2021–24 average)
+
+## Headline numbers: codebase growth (default view: all repos, full range, median repo, code lines)
+
+- Median codebase growth: **×2.78** (2020-12 → 2026-10)
+- Median growth rate: **+19.1%/yr** (compound annual, lines of code)
+- Total lines, 149 repos: **214.3M** (from 75.9M (×2.82))
+- Yearly churn vs size: **57%** (median repo, trailing 12 mo at 2026-10)
+- Merged PRs: **×1.67** (median repo, Nov 2025–Oct 2026 vs 2021)
+- Median PR size: **×1.63** (median repo, same windows)
+- PR lines (count × size): **×3.27** (median repo, same windows)
+
+The explorer's default view counts all code lines with one-off imports kept, over the full range. The executive summary uses organic lines (imports removed) and calendar windows, so the two can differ. For the story, quote the summary. To reproduce its typical-repo numbers, take the median across repos of the `*_2021_24` / `*_2024` and `*_latest_year` columns in data/repos.csv; sum `org_src_per_mo_*` for the all-repo totals.
+
+## Read first
+
+- [Executive summary (markdown)](summary.md): the full story: the 2021-24 baseline, what changed after agents, how repos differ, risks. Also as [HTML](summary.html).
+- [Per-repo table](data/repos.csv): one row per repo: size, growth, PR volume and size, AI stage, onset, marker share, quadrant. Also as [JSON](data/repos.json).
+- [Data dictionary](data/README.md): every file, field, unit and rule. Machine-readable: [schema.json](data/schema.json).
+
+## Explore
+
+- [Interactive explorer](index.html): two views, AI adoption (default) and Codebase growth (`index.html#view=growth`). All takeaways, headline tiles, method notes and both repo tables are pre-rendered into the HTML for the default view, so they read without JavaScript. Charts need JavaScript.
+- [Full monthly data](data/data.json): about 1.5 MB, every repo-month series. Read data/README.md first.
+
+## Caveats
+
+- Coding-agent markers measure disclosed use, not use. Every AI share is a lower bound and "None yet" means "none visible".
+- The sample is popular, surviving, organisation-owned repos, not GitHub at large.
+- PR size is sampled (up to 50 PRs per repo-month); lines of code and churn are measured exactly from git.
+- One-off imports and repo merges show up as single-month jumps; the organic series (org_src, org_test) remove or re-time them.
+- Data runs to 2026-10, the last full month when it was built. "Latest year" in data/repos.csv means 2026-01 to 2026-10.
+- In index.html, the Codebase growth view comes first in the HTML and the AI adoption view second; each starts with a heading naming it. Its PR ratios (tiles, sections 6-8, table) all use one definition: each repo's average month in the last 12 months divided by its average month in 2021, then the median across repos with at least 12 merged PRs in each window. The charts' end points show single months and run higher, which the takeaways explain. The AI adoption view's PR-size tile compares the last 6 months with each repo's 2021-24 average, and the summary compares 2024 with 2026, so those ratios differ by design. The size × lines-changed map's medians depend on whether one-off imports (step changes) are removed: the adoption view removes them and the growth view keeps them by default, and each takeaway quotes both. "Marker share" appears three ways: the last 6 months of non-automation PRs or commits (adoption table, repos.csv: quote this one), the last 6 months with automation PRs left in the denominator (growth table, so a little lower), and a trailing 3 months (adoption curves).
+- "Sustained onset" (first repo Mar 2025) is not the same as the first marker seen (Jan 2025).

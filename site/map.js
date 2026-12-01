@@ -63,6 +63,7 @@ function baAll(repos, o) {
   for (const r of repos) {
     const oi = onIdx(r);
     if (oi !== null && oi > S.to) { by[r] = null; continue; }   // onset after the range end: neither group
+    if (isReset(r)) { by[r] = null; continue; }                  // codebase reset: growth/churn rates describe the wipe
     const b = beforeAfter(r, o, oi !== null ? oi : pseudo);
     by[r] = b ? { ...b, adopter: oi !== null } : null;
   }
@@ -257,18 +258,31 @@ function renderMap(tab, repos) {
     : [["--dv-0", "≥10 pts slower"], ["--dv-1", "3–10 slower"], ["--dv-2", "about the same"], ["--dv-3", "3–10 faster"], ["--dv-4", "≥10 pts faster"]]
       .map(([v, n]) => `<span><i class="dot" style="background:${css(v)}"></i>${n}</span>`).join("") + `<span><i class="ring" style="border-color:${t2};border-width:1.5px"></i>no visible AI or &lt;${MIN_AFTER} mo since onset</span>`;
   $(tab + "-map-legend").innerHTML = leg + `<span class="flabel">dot size = merged PRs / month · diagonals = lines changed per year ÷ size</span>`;
+  // median share of its size each stage group changed in the 12 months to S.to, under line settings oo
+  const shares = (oo) => [(st) => st >= 2, (st) => st === 1, (st) => st === 0].map((f) => {
+    const v = repos.filter((r) => AS(r) && f(AS(r).stage)).map((r) => {
+      const L = locFull(r, oo)[S.to], y = trail12(churnFull(r, oo), S.to);
+      return num(L) && num(y) && L > 0 && y > 0 ? y / L : null;
+    }).filter(num);
+    return v.length ? pctS(median(v)).replace("+", "") : "–";
+  });
   const tr = (p) => p.y / p.x;
   const grp = (f) => pts.filter((p) => AS(p.r) && f(AS(p.r).stage));
   const busy = (rs) => rs.length ? pctS(median(rs.map(tr))).replace("+", "") : "–";
   const ad = pts.filter((p) => p.b && p.b.adopter && p.b.ok && num(p.b.dC)), ct = pts.filter((p) => p.b && !p.b.adopter && num(p.b.dC));
   $(tab + "-t-map").textContent = ba
     ? `Arrows run from each repo's position over the months before AI onset to its position since. Annualised lines changed ÷ size moved a median ${pp(median(ad.map((p) => p.b.dC)))} for ${ad.length} adopters with ≥${MIN_AFTER} months since onset, vs ${pp(median(ct.map((p) => p.b.dC)))} for ${ct.length} repos with no visible AI over the same calendar windows (dashed arrows).`
-    : `Repos that are Adopting or Embedded changed a median ${busy(grp((s) => s >= 2))} of their size in the last 12 months; Experimenting repos ${busy(grp((s) => s === 1))}; repos with no visible AI ${busy(grp((s) => s === 0))}. Bigger codebases change more lines but a smaller share of themselves.`;
+    : `Repos that are Adopting or Embedded changed a median ${shares(o)[0]} of their size in the last 12 months; Experimenting repos ${shares(o)[1]}; repos with no visible AI ${shares(o)[2]} (${basisWords(o)}). ` +
+      (sameOpts(o, mapOpts("a")) ? "" : `With ${basisWords(mapOpts("a"))}, as in the ${tab === "a" ? "growth" : "AI adoption"} view, the same medians are ${shares(mapOpts("a")).join(", ")}. `) +
+      (tab === "a" && !sameOpts(mapOpts("g"), o) ? `The growth view's map follows its own Lines and Step-changes controls, so it can show different figures. ` : "") +
+      `Bigger codebases change more lines but a smaller share of themselves.`;
   $(tab + "-n-map").textContent = (tab === "a" ? "Code lines, with step changes removed. " : `Follows the Lines and Step-changes controls above. `) +
     `Pinch, or Ctrl + scroll, to zoom; drag to pan; the sliders zoom one axis. Click a dot to select it: its month-by-month path across the map is drawn, and the card on the right links to its detail. Dashed lines split the repos at the median size and the median lines changed. ` +
     (ba ? `Adopters with fewer than ${MIN_AFTER} months since onset are left out. Before = the ${MAX_WIN} months (fewer if onset is more recent) before onset; after = onset → ${ym(M[S.to])}. Repos with no visible AI use the median adopter onset${BA.pseudo !== null ? " (" + ym(M[BA.pseudo]) + ")" : ""}.` : "");
   renderMapCard(tab, sel, BA.by[sel], o);
 }
+const sameOpts = (a, b) => a.basis === b.basis && a.steps === b.steps;
+const basisWords = (o) => `lines of ${BASIS_WORD[o.basis]}, step changes ${o.steps && o.basis === "code" ? "removed" : "kept"}`;
 // hide the odd-valued min/max ticks of a padded log axis
 function lim(ax) { ax.axisLabel = { ...ax.axisLabel, showMinLabel: false, showMaxLabel: false }; return ax; }
 function mapTip(r, b, o) {

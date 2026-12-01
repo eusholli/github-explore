@@ -20,6 +20,25 @@ from .store import ROOT
 
 SITE_DIR = ROOT / "site"
 STEP_SHARE, STEP_MIN, STEP_SPIKE = 0.05, 20_000, 4  # step change: >=5% of LOC, >=20k lines, >=4x typical month
+RESET_SHARE = 0.10  # codebase reset: last measured code lines below 10% of the repo's peak
+
+# Repos whose GitHub name or history needs a word of explanation next to their numbers.
+# Names are what the GitHub API returns now; old names redirect there.
+REPO_NOTES = {
+    "openbq-org/OpenBB": "Formerly OpenBB-finance/OpenBB: the organisation was renamed on GitHub.",
+    "mindsdb/mindshub": "Formerly mindsdb/mindsdb. The codebase was replaced on 2026-06-08 (PR #12461, \"Fresh\", "
+                        "about 208k lines deleted) and now holds about 45 files, mostly docs. "
+                        "LOC growth and churn ratios are not meaningful after the reset.",
+}
+
+
+def is_reset(loc: list) -> bool:
+    """A codebase reset: the last measured code-line count is a small fraction of the repo's peak.
+
+    Ratios with size in the denominator (churn / size, LOC growth) then describe the wipe, not development.
+    """
+    vals = [v for v in loc if v]
+    return bool(vals) and vals[-1] < RESET_SHARE * max(vals)
 
 # per repo-month fields, in output order
 FIELDS = [
@@ -46,10 +65,13 @@ def _clean(v):
     return int(v)
 
 
-def build_site(con, out: str | None = None) -> list[Path]:
+def build_site(con, out: str | None = None, base_url: str | None = None, prerender: bool = True) -> list[Path]:
     out_dir = Path(out) if out else SITE_DIR / "data"
     out_dir.mkdir(parents=True, exist_ok=True)
-    end = last_full_month()
+    # never run past the last measured month: rebuilding the site in a new month without
+    # re-measuring would otherwise add an empty month and blank every end-of-range figure
+    measured = con.execute("SELECT strftime(max(month), '%Y-%m') FROM repo_loc_month").fetchone()[0]
+    end = min(last_full_month(), measured) if measured else last_full_month()
     ms = months(FIRST_MONTH, end)
     idx = {m: i for i, m in enumerate(ms)}
 
@@ -146,7 +168,12 @@ def build_site(con, out: str | None = None) -> list[Path]:
             "created": created.date().isoformat() if created else None,
             "ai_share": _clean(max(ai_pr or 0, ai_c or 0)),
             "has_loc": any(v is not None for v in series[repo]["loc_code"]),
+            "reset": is_reset(series[repo]["loc_code"]),
+            "note": REPO_NOTES.get(repo),
         })
+        if meta[-1]["reset"] and not meta[-1]["note"]:
+            meta[-1]["note"] = ("Codebase reset: code lines fell below 10% of their peak. "
+                                "LOC growth and churn ratios are not meaningful.")
 
     data = {
         "generated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -167,7 +194,11 @@ def build_site(con, out: str | None = None) -> list[Path]:
     }
     p = out_dir / "data.json"
     p.write_text(json.dumps(data, separators=(",", ":")))
-    return [p] + build_summary(out_dir.parent)
+    written = [p] + build_summary(out_dir.parent)
+    if out is None:  # agent-readable files only make sense next to the real page
+        from .agent import build_agent_files
+        written += build_agent_files(out_dir.parent, base_url, prerender)
+    return written
 
 
 SUMMARY_MD = ROOT / "reports" / "pilot" / "executive_summary.md"
@@ -177,13 +208,16 @@ SUMMARY_PAGE = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
+<meta name="description" content="{description}">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
+<link rel="alternate" type="text/markdown" href="summary.md" title="This summary as markdown">
+<link rel="alternate" type="text/plain" href="llms.txt" title="Guide for AI agents">
 </head>
 <body>
 <div class="viz-root">
 <main class="doc">
-<p class="back"><a href="./">← Codebase growth explorer</a></p>
+<p class="back"><a href="./">← Codebase growth explorer</a> · <a href="summary.md">markdown</a> · <a href="data/repos.csv">per-repo data (CSV)</a> · <a href="data/README.md">data dictionary</a></p>
 {body}
 </main>
 </div>
@@ -202,9 +236,13 @@ def build_summary(site_dir: Path) -> list[Path]:
     text = re.sub(r"\[([^\]]+)\]\((?!https?:)[^)]*\.md\)", r"\1", text)
     body = markdown.markdown(text, extensions=["tables"])
     title = re.search(r"^# (.+)$", text, re.M)
+    short = re.search(r"^## The short version\n+(.+?)\n", text, re.M)
+    desc = short.group(1) if short else ""
     out = site_dir / "summary.html"
-    out.write_text(SUMMARY_PAGE.format(title=html.escape(title.group(1) if title else "Executive summary"), body=body))
-    written = [out]
+    out.write_text(SUMMARY_PAGE.format(title=html.escape(title.group(1) if title else "Executive summary"),
+                                       description=html.escape(desc), body=body))
+    (site_dir / "summary.md").write_text(text)  # same cleaned markdown, for agents
+    written = [out, site_dir / "summary.md"]
     for img in re.findall(r"!\[[^\]]*\]\(([^)]+\.png)\)", text):
         src = SUMMARY_MD.parent / img
         if src.exists():

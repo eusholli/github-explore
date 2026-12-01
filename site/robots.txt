@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://eusholli.github.io/github-explore/sitemap.xml

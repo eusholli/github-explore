@@ -57,6 +57,10 @@ const churnF = () => (S.basis === "all" ? "churn_all" : "churn_code");   // chur
 function scopeRepos() {
   return D.repos.filter((r) => S.langs.has(r.language)).map((r) => r.repo);
 }
+// codebase resets (site.py is_reset): size-denominated ratios describe the wipe, so they sit out LOC/churn aggregates
+const metaOf = (r) => D.repos.find((x) => x.repo === r) || {};
+const isReset = (r) => !!metaOf(r).reset;
+const NM = "n/m";
 function rng(arr) { return arr.slice(S.from, S.to + 1); }
 function smoothArr(a, k) {
   if (k <= 1) return a.slice();
@@ -71,6 +75,33 @@ function windows() {
   return { w, base: [0, w - 1], recent: [n - w, n - 1] };
 }
 const winMean = (a, [i, j]) => mean(a.slice(i, j + 1));
+// PR measures: the first 12 months of the range that have PR data (Dec 2020 is a LOC-only baseline) vs the last 12.
+// Raw monthly values, so the smoothing control doesn't change these ratios.
+function prWindows() {
+  const s = S.from === 0 ? 1 : 0, n = S.to - S.from + 1, w = Math.max(1, Math.min(12, Math.floor((n - s) / 2)));
+  return { w, base: [s, s + w - 1], recent: [n - w, n - 1] };
+}
+function winLabel([i, j]) {
+  const a = M[S.from + i], b = M[S.from + j];
+  if (a === b) return ym(a);
+  return a.endsWith("-01") && b.endsWith("-12") && a.slice(0, 4) === b.slice(0, 4) ? a.slice(0, 4) : `${ym(a)}–${ym(b)}`;
+}
+const prCache = new Map();
+const PR_MIN = 12;   // merged PRs needed in each window for a PR-size median to mean anything
+// one definition for every PR figure on the page: each repo's mean month in the recent window ÷ its mean month in the base window
+function prRatios(r) {
+  const key = `${r}|${S.from}|${S.to}|${S.basis}|${S.steps}`;
+  if (prCache.has(key)) return prCache.get(key);
+  const W = prWindows(), c = rng(raw(r, "prs_nonauto")), sz = rng(raw(r, "pr_med"));
+  const p = c.map((x, i) => (num(x) && num(sz[i]) ? x * sz[i] : null));
+  const o = { count: ratio(c, W), size: ratio(sz, W), prod: ratio(p, W), churn: ratio(rng(stepChurn(r)), W) };
+  const tot = ([i, j]) => c.slice(i, j + 1).filter(num).reduce((x, y) => x + y, 0);
+  o.ok = num(o.count) && num(o.size) && o.count > 0 && o.size > 0 && tot(W.base) >= PR_MIN && tot(W.recent) >= PR_MIN;
+  if (!o.ok) o.count = o.size = o.prod = null;
+  prCache.set(key, o);
+  return o;
+}
+const prRepos = (repos) => repos.filter((r) => prRatios(r).ok);
 function ratio(a, W) { const b = winMean(a, W.base), r = winMean(a, W.recent); return num(b) && b > 0 && num(r) ? r / b : null; }
 function indexTo(a, base) { return a.map((v) => (num(v) && num(base) && base > 0 ? (v / base) * 100 : null)); }
 function aggregate(arrs, how) {
@@ -214,25 +245,30 @@ function setOpt(id, opt) { const c = mount(id); c.setOption(opt, { notMerge: tru
 
 // ---------- views ----------
 function renderTiles(repos) {
-  const n = S.to - S.from;
+  const n = S.to - S.from, all = repos;
+  repos = repos.filter((r) => !isReset(r));
   const locX = repos.map((r) => { const a = locSeries(r); return num(a[0]) && num(a[n]) ? a[n] / a[0] : null; });
   const medX = median(locX);
   const yrs = n / 12;
   const tot0 = sum(repos.map((r) => locSeries(r)[0])), tot1 = sum(repos.map((r) => locSeries(r)[n]));
   const turn = median(repos.map((r) => turnoverSeries(r)[n]));
-  const W = windows();
-  const cX = median(repos.map((r) => ratio(decompRepo(r).count, W)));
-  const sX = median(repos.map((r) => ratio(decompRepo(r).size, W)));
-  const pX = median(repos.map((r) => ratio(decompRepo(r).prod, W)));
+  const PW = prWindows(), PR = prRepos(all).map(prRatios);
+  const cX = median(PR.map((x) => x.count)), sX = median(PR.map((x) => x.size)), pX = median(PR.map((x) => x.prod));
   const tiles = [
     ["Median codebase growth", fmtX(medX), `${M[S.from]} → ${M[S.to]}`],
     ["Median growth rate", num(medX) && yrs > 0 ? fmtPct(Math.pow(medX, 1 / yrs) - 1, 1) + "/yr" : "–", "compound annual, lines of " + BASIS_WORD[S.basis]],
     ["Total lines, " + repos.length + " repos", fmtN(tot1), `from ${fmtN(tot0)} (${fmtX(tot1 / tot0)})`],
     ["Yearly churn vs size", fmtPctAbs(turn), "median repo, trailing 12 mo at " + M[S.to]],
-    ["Merged PRs", fmtX(cX), `median repo, last ${W.w} vs first ${W.w} mo`],
-    ["Median PR size", fmtX(sX), "same windows"],
-    ["PR lines (count × size)", fmtX(pX), "same windows"],
+    ["Merged PRs", fmtX(cX), `median repo, ${winLabel(PW.recent)} vs ${winLabel(PW.base)}`],
+    ["Median PR size", fmtX(sX), "median repo, same windows"],
+    ["PR lines (count × size)", fmtX(pX), "median repo, same windows"],
   ];
+  const reset = all.filter(isReset).map((r) => r.split("/")[1]);
+  const left = all.filter((r) => !prRatios(r).ok).map((r) => r.split("/")[1]);
+  $("n-tiles").textContent = `How the PR figures are measured, here and in sections 6–8 and the table: for each repo, its average month in ${winLabel(PW.recent)} ÷ its average month in ${winLabel(PW.base)}; the tile is the median of those ${PR.length} repo ratios` +
+    (left.length ? ` (left out, with fewer than ${PR_MIN} merged PRs in one of the windows: ${left.join(", ")})` : "") +
+    `. Each tile is its own median, so PR lines is not PRs × size. The AI adoption view's PR-size tile compares the last 6 months with each repo's 2021–24 average, and the executive summary compares 2024 with 2026. Those are different windows, so their ratios differ from these.` +
+    (reset.length ? ` Lines-of-code and churn figures leave out ${reset.join(", ")}: its codebase was reset, so ratios to its size are not meaningful (see the table note).` : "");
   $("tiles").innerHTML = tiles.map(([k, v, d]) =>
     `<div class="tile"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div><div class="d">${esc(d)}</div></div>`).join("");
 }
@@ -320,8 +356,8 @@ function renderTurnover(repos) {
 }
 
 function decompAgg(repos) {
-  const W = windows();
-  const per = repos.map(decompRepo);
+  const W = prWindows();
+  const per = prRepos(repos).map(decompRepo);
   const keys = ["count", "size", "prod", "churn"];
   const out = {};
   if (S.agg === "median") {
@@ -355,24 +391,27 @@ function renderDecomp(repos) {
   const dec = decompAgg(repos);
   setOpt("c-dec", decompOption(dec, S.agg === "total" ? "Mean PR size (implied)" : "Median PR size"));
   const last = (a) => { const b = a.filter(num); return b.length ? b[b.length - 1] / 100 : null; };
-  const c = last(dec.count), s = last(dec.size), p = last(dec.prod), g = last(dec.churn);
-  const share = num(c) && num(p) && p > 1 && c > 0 ? Math.log(c) / Math.log(p) : null;
-  $("t-dec").textContent = `At ${M[S.to]} vs the first 12 months: merged PRs ${fmtX(c)}, PR size ${fmtX(s)}, PR lines ${fmtX(p)}, exact git churn ${fmtX(g)}.` +
-    (num(share) && share >= 0 && share <= 1 ? ` On a log scale, ${Math.round(share * 100)}% of the PR-lines growth came from more PRs and ${Math.round((1 - share) * 100)}% from bigger PRs.` : "");
+  const W = prWindows(), R = prRepos(repos).map(prRatios);
+  const c = median(R.map((x) => x.count)), s = median(R.map((x) => x.size)), p = median(R.map((x) => x.prod));
+  const g = median(R.map((x) => x.churn).filter(num));
+  const share = num(c) && num(s) && c > 1 && s > 1 ? Math.log(c) / (Math.log(c) + Math.log(s)) : null;
+  $("t-dec").textContent = `Median repo, ${winLabel(W.recent)} vs ${winLabel(W.base)} (the tiles' figures): merged PRs ${fmtX(c)}, PR size ${fmtX(s)}, PR lines ${fmtX(p)}, exact git churn ${fmtX(g)}.` +
+    (num(share) ? ` On a log scale, ${Math.round(share * 100)}% of the growth came from more PRs and ${Math.round((1 - share) * 100)}% from bigger PRs.` : "") +
+    ` The lines end higher (merged PRs ${fmtX(last(dec.count))}, PR size ${fmtX(last(dec.size))} at ${ym(M[S.to])}) because they show single months${S.smooth > 1 ? ` (${S.smooth}-month average)` : ""}, and activity was still rising through the last 12 months, so the 12-month average sits below the end point.`;
 }
 
 function repoStats(repos) {
-  const W = windows(), n = S.to - S.from, BA = baAll(repos, mapOpts("g"));
+  const n = S.to - S.from, BA = baAll(repos, mapOpts("g"));
   return repos.map((r) => {
     const b = BA.by[r], use = b && b.adopter && b.ok;
-    const l = locSeries(r), d = decompRepo(r);
-    const locX = num(l[0]) && num(l[n]) ? l[n] / l[0] : null;
-    const meta = D.repos.find((x) => x.repo === r);
+    const l = locSeries(r), d = prRatios(r);
+    const meta = metaOf(r), reset = !!meta.reset;
+    const locX = !reset && num(l[0]) && num(l[n]) ? l[n] / l[0] : null;
     return {
-      repo: r, language: meta.language, ai: meta.ai_share,
+      repo: r, language: meta.language, ai: meta.ai_share, reset, note: meta.note,
       loc0: l[0], loc1: l[n], locX, cagr: num(locX) && n > 0 ? Math.pow(locX, 12 / n) - 1 : null,
-      turn: turnoverSeries(r)[n],
-      countX: ratio(d.count, W), sizeX: ratio(d.size, W), prodX: ratio(d.prod, W), churnX: ratio(d.churn, W),
+      turn: reset ? null : turnoverSeries(r)[n],
+      countX: d.count, sizeX: d.size, prodX: d.prod, churnX: d.churn,
       onset: AS(r) && AS(r).onset ? AS(r).onset : "9999", recentOnset: b && b.adopter && !b.ok,
       preG: use ? b.preG : null, postG: use ? b.postG : null, dG: use ? b.dG : null,
     };
@@ -428,10 +467,16 @@ function renderScatter(stats) {
   const both = pts.filter((p) => p.countX > 1 && p.sizeX > 1).length;
   const sizeOnly = pts.filter((p) => p.countX <= 1 && p.sizeX > 1).length;
   const countOnly = pts.filter((p) => p.countX > 1 && p.sizeX <= 1).length;
-  $("t-sc").textContent = `${both} of ${pts.length} repos got both more and bigger PRs. ${sizeOnly} got only bigger PRs and ${countOnly} got only more PRs.`;
+  const neither = pts.filter((p) => p.countX <= 1 && p.sizeX <= 1).map((p) => p.repo.split("/")[1]);
+  const left = stats.filter((s) => !pts.includes(s)).map((s) => s.repo.split("/")[1]);
+  const W = prWindows();
+  $("t-sc").textContent = `Of the ${pts.length} repos with at least ${PR_MIN} merged PRs in each window (${winLabel(W.recent)} vs ${winLabel(W.base)}), ${both} got both more and bigger PRs, ${sizeOnly} got only bigger PRs, ${countOnly} got only more PRs, and ${neither.length} got neither` +
+    (neither.length ? ` (${neither.join(", ")})` : "") + `: ${both} + ${sizeOnly} + ${countOnly} + ${neither.length} = ${pts.length}.` +
+    (left.length ? ` Not shown, with fewer than ${PR_MIN} merged PRs in one of the windows: ${left.join(", ")}.` : "");
 }
 
 function renderPrSize(repos) {
+  repos = prRepos(repos);
   const k = S.smooth;
   const f = (r, fld) => smoothArr(rng(raw(r, fld)), k);
   const med = aggregate(repos.map((r) => f(r, "pr_med")), "median");
@@ -448,8 +493,13 @@ function renderPrSize(repos) {
     ...highlights((r) => pos(f(r, "pr_med"))),
   ];
   setOpt("c-prs", o);
-  const W = windows();
-  $("t-prs").textContent = `The median repo's median PR went from ${fmtN(winMean(med, W.base))} lines (first ${W.w} mo) to ${fmtN(winMean(med, W.recent))} lines (last ${W.w} mo), ${fmtX(winMean(med, W.recent) / winMean(med, W.base))}.`;
+  const W = prWindows();
+  const line = aggregate(repos.map((r) => rng(raw(r, "pr_med"))), "median");
+  const a = winMean(line, W.base), b = winMean(line, W.recent);
+  const sX = median(repos.map((r) => prRatios(r).size));
+  $("t-prs").textContent = `Repo by repo, the median repo's PRs got ${fmtX(sX)} bigger (${winLabel(W.recent)} vs ${winLabel(W.base)}; the tile's figure). ` +
+    `The chart's line is a different median: the typical PR size across the repos in each month. It went from ${fmtN(a)} lines to ${fmtN(b)} lines over the same windows, ${fmtX(b / a)}. ` +
+    `The two differ because the first compares each repo with its own past, while the line compares whichever repos sit in the middle at each date.`;
 }
 
 const COLS = [
@@ -485,7 +535,8 @@ function renderTable(stats) {
     const c = hlColor(s.repo);
     return `<tr data-repo="${esc(s.repo)}" tabindex="0" class="${S.detail === s.repo ? "sel" : ""}">` + COLS.map(([k, , f]) => {
       if (k === "star") return `<td><button class="star ${c ? "on" : ""}" data-star="${esc(s.repo)}" aria-label="Highlight ${esc(s.repo)}">${c ? "★" : "☆"}</button>${c ? `<i class="key" style="background:${c}"></i>` : ""}</td>`;
-      if (k === "repo") return `<td><a href="https://github.com/${esc(s.repo)}" target="_blank" rel="noopener">${esc(s.repo)}</a></td>`;
+      if (k === "repo") return `<td><a href="https://github.com/${esc(s.repo)}" target="_blank" rel="noopener"${s.note ? ` class="noted" title="${esc(s.note)}"` : ""}>${esc(s.repo)}</a></td>`;
+      if (s.reset && (k === "locX" || k === "cagr" || k === "turn")) return `<td class="muted" title="${esc(s.note || "")}">${NM}</td>`;
       return `<td class="${k === "ai" ? "muted" : ""}">${esc(f(s))}</td>`;
     }).join("") + "</tr>";
   }).join("");
@@ -498,7 +549,7 @@ function renderDetail() {
   box.hidden = false;
   const meta = D.repos.find((x) => x.repo === r);
   $("d-title").textContent = `Detail: ${r}`;
-  $("d-desc").textContent = `${meta.language} · ${meta.stars.toLocaleString()} stars · ${meta.description}`;
+  $("d-desc").textContent = `${meta.language} · ${meta.stars.toLocaleString()} stars · ${meta.description}` + (meta.note ? ` · Note: ${meta.note}` : "");
   const solid = css("--series-1");
   const one = (id, data, fmt, opt = {}) => {
     const o = base();
@@ -644,10 +695,11 @@ function renderGrowth() {
   renderChips(); renderLangs();
   $("subtitle").textContent = `Measured lines of code, change rate and PR volume in ${repos.length} large, org-owned GitHub codebases, ${M[S.from]} to ${M[S.to]}.`;
   if (!repos.length) { $("tiles").innerHTML = "<p>No repos match the filters.</p>"; return; }
+  const locRepos = repos.filter((r) => !isReset(r));
   renderTiles(repos);
-  renderLoc(repos);
-  renderYoy(repos);
-  renderTurnover(repos);
+  renderLoc(locRepos);
+  renderYoy(locRepos);
+  renderTurnover(locRepos);
   if (D.adoption) { renderMap("g", repos); renderBA(repos); setSeg("g-mapmode", S.mapmode); setSeg("g-mapcol", S.gmapcol); setSeg("g-bametric", S.bametric); }
   renderDecomp(repos);
   const stats = repoStats(repos);

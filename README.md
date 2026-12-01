@@ -104,6 +104,27 @@ links to; edit the markdown, not the HTML. The **Lines** filter includes
 uv run ghx site && python -m http.server -d site 8000   # http://localhost:8000
 ```
 
+### Agent-readable output
+
+Most AI agents and crawlers fetch pages without running JavaScript, so `ghx site`
+also writes files that carry the same insights as plain text (module `ghx.agent`):
+
+- `index.html`: the tiles, takeaways, notes, both repo tables and the adoption
+  method are pre-rendered from the real JS (headless Chrome, default view;
+  `ghx.prerender`). The JS overwrites them at runtime. The page also gets
+  schema.org `Dataset` JSON-LD and links to the files below.
+- `llms.txt`: the entry point for agents: the story, headline numbers, links, caveats.
+- `summary.md`: the executive summary as markdown.
+- `data/repos.csv` / `repos.json`: one row per repo, plain labelled columns. The
+  medians of its `*_2024` / `*_2021_24` and `*_latest_year` columns reproduce the
+  summary's typical-repo numbers.
+- `data/README.md` / `schema.json`: a dictionary of every file and field.
+- `robots.txt`, `sitemap.xml`: absolute URLs from `$GHX_SITE_URL` or `--base-url`.
+
+`uv run ghx site --agent-only` rebuilds just these from the existing `site/`,
+without touching `data.json`. Pre-rendering needs Chrome or Chromium (`$CHROME`
+to point at it); without it, the previous pre-rendered text is kept.
+
 To deploy, push to GitHub, then set Settings → Pages → Source to **GitHub
 Actions**. `.github/workflows/pages.yml` publishes `site/` on every push to
 `main` that touches it. On a free plan, Pages needs a public repo. The view

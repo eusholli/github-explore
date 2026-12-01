@@ -46,7 +46,7 @@ function pooled(repos) {
   o.takeoff = null;
   for (let i = 3; i < n; i++) {
     const prev = (o.share[i - 1] + o.share[i - 2] + o.share[i - 3]) / 3;
-    if (o.share[i] >= 0.02 && o.share[i] >= 2 * prev) { o.takeoff = i; break; }
+    if (o.share[i] >= 0.02 && o.share[i] >= 2 * prev) { o.takeoff = i; o.prev3 = prev; break; }
   }
   return o;
 }
@@ -106,7 +106,7 @@ function renderATiles(repos, P) {
   const sizeNow = median(repos.map((r) => mean(sizeIndex(r).slice(Math.max(0, e - 5), e + 1))));
   const tiles = [
     ["Sustained AI coding began", ons.length ? ym(M[ons[0]]) : "–", third !== null ? `first repo · 3 repos by ${ym(M[third])}` : "first repo"],
-    ["Takeoff", P.takeoff !== null ? ym(M[P.takeoff]) : "–", P.takeoff !== null ? `marked share ${pct(P.share[P.takeoff - 1])} → ${pct(P.share[P.takeoff])} in a month` : "no month doubled"],
+    ["Takeoff", P.takeoff !== null ? ym(M[P.takeoff]) : "–", P.takeoff !== null ? `marked share ${pct(P.share[P.takeoff])}, over 2× its prior 3-month average (${pct(P.prev3)})` : "no takeoff month yet"],
     ["Marked share, " + ym(M[e]), pct(P.share[e]), `PRs ${pct(P.pn[e] ? P.pk[e] / P.pn[e] : null)} · commits ${pct(P.cn[e] ? P.ck[e] / P.cn[e] : null)}`],
     ["Repos with sustained use", `${ons.filter((i) => i <= e).length} / ${repos.length}`, `${repos.length - ons.length} with no visible use yet`],
     ["Adopting or embedded", String(stg[2] + stg[3]), `${stg[3]} embedded · ${stg[2]} adopting · ${stg[1]} experimenting`],
@@ -154,7 +154,7 @@ function renderATime(P) {
   const firstAg = Object.entries(P.first).sort((a, b) => a[1] - b[1])[0];
   $("a-t-time").textContent = `Coding-agent markers are ${preMax < 0.001 ? "absent" : "near zero (≤" + pct(preMax) + ")"} from 2021 through 2024. ` +
     (firstAg ? `They first appear in ${ym(M[firstAg[1]])} (${AG_LABEL[firstAg[0]]}). ` : "") +
-    (P.takeoff !== null ? `Use takes off in ${ym(M[P.takeoff])}, when the marked share doubled in a month, and reaches ${pct(P.share[M.length - 1])} by ${ym(M[M.length - 1])}. ` : "") +
+    (P.takeoff !== null ? `Use takes off in ${ym(M[P.takeoff])}, the first month the marked share passed 2% and was more than double its average over the previous 3 months (${pct(P.prev3)} → ${pct(P.share[P.takeoff])}). It reaches ${pct(P.share[M.length - 1])} by ${ym(M[M.length - 1])}. ` : "") +
     (() => { const tot = ags.map((g) => [g, P[g].slice(S.from, S.to + 1).reduce((x, y) => x + y, 0)]).sort((x, y) => y[1] - x[1]);
       const all = tot.reduce((x, y) => x + y[1], 0);
       return all ? `${AG_LABEL[tot[0][0]]} accounts for ${pct(tot[0][1] / all, 0)} of marked items, ${AG_LABEL[tot[1][0]]} for ${pct(tot[1][1] / all, 0)}.` : ""; })();
