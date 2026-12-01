@@ -4,6 +4,59 @@ Data through **Oct 2026**. Exact monthly counts from GitHub search and commit hi
 
 ## Trend-break test (last 6 months vs the 2021–2024 trend + seasonality, extrapolated)
 
+Narrative write-up of these results: [executive summary](executive_summary.md).
+
+
+## Organic growth after AI onset (staggered event study)
+
+Each adopting repo's months after its AI onset are compared with repos that had **not yet adopted in the same calendar month**, so industry-wide trends cancel out. Outcomes are indexed to each repo's own 2021–2024 monthly mean (= 100). Generated/vendored code is excluded, one-off imports/merges/deletions are removed, and tests are reported separately. Adopters need ≥4 post-onset months; a month needs ≥8 not-yet-adopted repos.
+
+| Outcome | Repos | Post-onset effect (index pts) | Pre-onset (placebo) | **Effect beyond pre-trend** (post − pre, 90% CI) | Repos above controls |
+|---|---:|---:|---:|---:|---:|
+| Organic net non-test code lines / month | 109 | +125 (+103 … +206) | +34 (+16 … +48) | **+95** (+62 … +163) | 81% |
+| Organic net test code lines / month | 110 | +257 (+187 … +453) | +28 (+15 … +43) | **+234** (+187 … +391) | 82% |
+| Gross code churn (added + deleted) / month | 113 | +95 (+70 … +124) | +16 (+9 … +40) | **+69** (+53 … +98) | 81% |
+
+Effect = repo's index minus the median index of not-yet-adopted repos in the same month, averaged over its post-onset months. The pre-onset column is the same calculation over the 12 months before onset: it is not zero (adopters were already pulling ahead slightly), so the headline is each repo's post-onset effect minus its own pre-onset effect.
+
+**Event-time profile** (median effect by months since onset). A jump at 0 means a change at onset, while a steady ramp from −12 would mean selection:
+
+| Outcome | -12 | -9 | -6 | -3 | -1 | 0 | 1 | 3 | 6 | 9 | 12 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Organic net non-test code lines / month | +1 | +6 | +13 | +16 | +36 | +31 | +47 | +103 | +92 | +127 | +163 |
+| Organic net test code lines / month | +2 | +8 | -0 | +24 | +26 | +68 | +70 | +128 | +159 | +298 | +289 |
+| Gross code churn (added + deleted) / month | -8 | -2 | -5 | +4 | +17 | +41 | +34 | +37 | +67 | +111 | +82 |
+
+Robustness (post − pre, median): organic net non-test code lines: later-adopters-only controls +94, ≥8 post months +107; organic net test code lines: later-adopters-only controls +128, ≥8 post months +239; gross code churn (added + deleted): later-adopters-only controls +35, ≥8 post months +74.
+
+**By adoption stage** (median effect, repos):
+
+| Outcome | Adopting | Embedded | Experimenting |
+|---|---:|---:|---:|
+| Organic net non-test code lines / month | +79 (30) | +492 (24) | +118 (55) |
+| Organic net test code lines / month | +219 (32) | +783 (24) | +191 (54) |
+| Gross code churn (added + deleted) / month | +102 (32) | +221 (24) | +65 (57) |
+
+**Disclosed-AI share of lines added** (commits on the default branch whose message or author carries an AI marker, e.g. a `Co-Authored-By: Claude` trailer; a lower bound):
+
+| Month | Median repo | Pooled (dominated by a few repos) |
+|---|---:|---:|
+| May 2026 | 0.5% | 11.0% |
+| Jun 2026 | 0.5% | 10.7% |
+| Jul 2026 | 0.5% | 11.6% |
+| Aug 2026 | 0.7% | 15.4% |
+| Sep 2026 | 1.0% | 18.9% |
+| Oct 2026 | 1.8% | 23.1% |
+
+Months containing a level-shift commit are left out of the share.
+
+![Organic growth per month by year](organic_growth.png)
+
+Four 2026 bulk commits were reviewed by hand: Appwrite's console rebuild and OpenBB V5 were written in the repo over months and landed in one commit, so they are kept and re-timed to the months the work was done; the VS Code Copilot and PostHog desktop-app imports are removed. Reasons per commit are in the audit.
+
+Per-repo detail and everything removed: [LOC outlier audit](loc_audit.md) (150 repos measured).
+
+
 | Series | Actual index | Trend index | Excess over trend |
 |---|---:|---:|---:|
 | Non-automation merged PRs (est.) | 154 | 133 | +16% |
@@ -16,9 +69,9 @@ Repos are grouped by their recent visible AI-marker share (max of PR and commit 
 
 | Group | Repos | Median PR lines 2024 → 2026 | Median commit lines 2024 → 2026 | Merged PRs × | Commits × | Repos with larger PRs | Members |
 |---|---:|---:|---:|---:|---:|---:|---|
-| A: <1% markers | 34 | 20 → 30 (+50%) | 23 → 30 (+30%) | 1.06 | 1.07 | 26/34 | discourse, server, mpv, django, tensorflow, grpc, kong, php-src, puppeteer, nocodb, bevy, pdf.js, servo, chakra-ui, odoo, mastodon, node, okhttp, tauri, brew, swift, jest, helix, bitcoin, obs-studio, jekyll, protobuf, jax, yt-dlp, godot, penpot, kubernetes, go-ethereum, etcd |
-| B: 1–10% markers | 58 | 28 → 40 (+43%) | 27 → 39 (+44%) | 1.22 | 1.17 | 44/58 | traefik, ansible, RxJava, trivy, query, netdata, FreeCAD, freeCodeCamp, duckdb, tailwindcss, llvm-project, netty, jellyfin, nushell, freqtrade, selenium, prometheus, metasploit-framework, fastlane, nest, keras, deno, opencv, moby, babel, ionic-framework, dbeaver, ant-design, flutter, tailscale, gatsby, qBittorrent, istio, polars, expo, material-ui, ccxt, serverless, vuetify, medusa, excalidraw, framework, prettier, directus, taro, nuxt, pytorch, vite, erpnext, Leaflet, neovim, rails, scikit-learn, openpilot, svelte, rust, halo, Files |
-| C: ≥10% markers | 58 | 29 → 64 (+121%) | 30 → 66 (+120%) | 1.46 | 1.37 | 56/58 | grafana, pnpm, bootstrap, gradio, vscode, hugo, DeepSpeed, v, mermaid, seaweedfs, fastapi, electron, supabase, logseq, trpc, appwrite, portainer, pixijs, mindshub, meteor, gitea, Ghost, mattermost, kotlin, transformers, cli, backstage, streamlit, next.js, qdrant, Trilium, pandas, webpack, remotion, n8n, posthog, OpenBB, cypress, chatwoot, Rocket.Chat, keycloak, tidb, appsmith, milvus, redis, sentry, storybook, strapi, core, PowerShell, react, outline, metabase, julia, docusaurus, ray, cpython, ClickHouse |
+| A: <1% markers | 34 | 20 → 30 (+50%) | 23 → 30 (+30%) | 1.06 | 1.07 | 26/34 | kong, puppeteer, php-src, obs-studio, jekyll, chakra-ui, servo, bevy, pdf.js, nocodb, swift, jax, godot, penpot, yt-dlp, kubernetes, protobuf, etcd, go-ethereum, tensorflow, grpc, brew, mastodon, node, okhttp, tauri, helix, jest, bitcoin, odoo, discourse, django, mpv, server |
+| B: 1–10% markers | 58 | 28 → 40 (+43%) | 27 → 39 (+44%) | 1.22 | 1.17 | 44/58 | erpnext, Leaflet, medusa, material-ui, serverless, excalidraw, vuetify, ccxt, framework, ionic-framework, dbeaver, jellyfin, nushell, freqtrade, selenium, fastlane, prometheus, metasploit-framework, directus, prettier, taro, moby, babel, deno, opencv, keras, nest, scikit-learn, openpilot, svelte, neovim, rails, ansible, RxJava, trivy, query, netdata, rust, halo, Files, FreeCAD, freeCodeCamp, duckdb, tailwindcss, llvm-project, netty, istio, expo, polars, nuxt, pytorch, vite, ant-design, flutter, tailscale, qBittorrent, gatsby, traefik |
+| C: ≥10% markers | 58 | 29 → 64 (+121%) | 30 → 66 (+120%) | 1.46 | 1.37 | 56/58 | fastapi, mermaid, seaweedfs, storybook, sentry, qdrant, remotion, n8n, webpack, Trilium, pandas, gitea, kotlin, meteor, Ghost, mattermost, electron, supabase, posthog, cypress, chatwoot, OpenBB, Rocket.Chat, logseq, appwrite, portainer, pixijs, trpc, mindshub, metabase, julia, core, PowerShell, react, outline, strapi, gradio, bootstrap, docusaurus, ray, cpython, ClickHouse, vscode, hugo, DeepSpeed, v, streamlit, next.js, keycloak, milvus, redis, tidb, appsmith, cli, backstage, transformers, pnpm, grafana |
 
 Read this as: if AI drove the change, the effect should grow with AI intensity (dose-response). Repos with near-zero markers still show some PR-size growth (unmarked AI use, or a general trend), so the gap between groups is the stronger evidence, not the absolute growth.
 

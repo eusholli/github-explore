@@ -9,7 +9,7 @@ const onIdx = (r) => (AS(r) && AS(r).onset ? M.indexOf(AS(r).onset) : null);
 
 // The adoption tab hides the Lines / Step-changes controls, so its map is pinned to code lines with steps removed.
 const mapOpts = (tab) => (tab === "a" ? { basis: "code", steps: true } : { basis: S.basis, steps: S.steps === "remove" });
-const locFull = (r, o) => raw(r, o.basis === "code" ? "loc_code" : "loc_all");
+const locFull = (r, o) => raw(r, LOC_FIELD[o.basis]);
 function stepC(r, o) {
   const C = new Array(M.length).fill(0);
   if (!(o.steps && o.basis === "code")) return C;
@@ -18,7 +18,7 @@ function stepC(r, o) {
   return C;
 }
 function churnFull(r, o) {
-  const c = raw(r, o.basis === "code" ? "churn_code" : "churn_all").slice();
+  const c = raw(r, o.basis === "all" ? "churn_all" : "churn_code").slice();
   if (o.steps && o.basis === "code") for (const [i, net] of D.events[r] || []) if (num(c[i])) c[i] = Math.max(0, c[i] - Math.abs(net));
   return c;
 }
@@ -232,7 +232,7 @@ function renderMap(tab, repos) {
   // keep the viewer's zoom across re-renders (clicking a dot re-renders the page)
   const prev = c.getOption ? c.getOption() : null;
   const keep = (zid) => { const z = prev && (prev.dataZoom || []).find((d) => d.id === zid); return z ? { start: z.start, end: z.end } : { start: 0, end: 100 }; };
-  const unit = o.basis === "code" ? "code" : "text";
+  const unit = BASIS_WORD[o.basis];
   setOpt(id, {
     animationDuration: 300, animationDurationUpdate: 500, textStyle: { fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif' },
     grid: { left: 64, right: 84, top: 16, bottom: 74 },

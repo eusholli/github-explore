@@ -6,8 +6,11 @@ measured LOC and churn, and PR-size quantiles from the (non-automation) PR sampl
 
 from __future__ import annotations
 
+import html
 import json
 import math
+import re
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -29,6 +32,7 @@ FIELDS = [
     "pr_med", "pr_p25", "pr_p75", "pr_mean",     # non-automation merged-PR size (lines added+deleted)
     "pr_n",                                      # PRs in the sample
     "automation", "ai_share",
+    "org_src", "org_test",                       # organic LOC (ghx.organic): non-test / test code, reviewed shifts applied
 ]
 
 
@@ -92,6 +96,15 @@ def build_site(con, out: str | None = None) -> list[Path]:
             continue
         for f, v in zip(FIELDS, vals):
             s[f][i] = _clean(v)
+    # Organic LOC: level-shift commits removed, or re-timed where they were reviewed (ghx.organic)
+    from .organic import load as organic_load
+    for repo, o in organic_load(con).items():
+        s = series.get(repo)
+        if not s:
+            continue
+        for m, a, b in zip(o.months, o.org_loc_src, o.org_loc_test):
+            if m in idx:
+                s["org_src"][idx[m]], s["org_test"][idx[m]] = _clean(a), _clean(b)
     # December 2020 is only a LOC baseline: no PR crawl that month, churn not bucketed
     for s in series.values():
         for f in ("churn_code", "churn_all", "net_code", "fp_commits"):
@@ -154,5 +167,48 @@ def build_site(con, out: str | None = None) -> list[Path]:
     }
     p = out_dir / "data.json"
     p.write_text(json.dumps(data, separators=(",", ":")))
-    return [p]
+    return [p] + build_summary(out_dir.parent)
+
+
+SUMMARY_MD = ROOT / "reports" / "pilot" / "executive_summary.md"
+SUMMARY_PAGE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="viz-root">
+<main class="doc">
+<p class="back"><a href="./">← Codebase growth explorer</a></p>
+{body}
+</main>
+</div>
+</body>
+</html>
+"""
+
+
+def build_summary(site_dir: Path) -> list[Path]:
+    """site/summary.html from reports/pilot/executive_summary.md (the repo copy is the source of truth).
+    Links to other report files are dropped to plain text: only site/ is published."""
+    if not SUMMARY_MD.exists():
+        return []
+    import markdown
+    text = SUMMARY_MD.read_text()
+    text = re.sub(r"\[([^\]]+)\]\((?!https?:)[^)]*\.md\)", r"\1", text)
+    body = markdown.markdown(text, extensions=["tables"])
+    title = re.search(r"^# (.+)$", text, re.M)
+    out = site_dir / "summary.html"
+    out.write_text(SUMMARY_PAGE.format(title=html.escape(title.group(1) if title else "Executive summary"), body=body))
+    written = [out]
+    for img in re.findall(r"!\[[^\]]*\]\(([^)]+\.png)\)", text):
+        src = SUMMARY_MD.parent / img
+        if src.exists():
+            shutil.copy(src, site_dir / Path(img).name)
+            written.append(site_dir / Path(img).name)
+    return written
 

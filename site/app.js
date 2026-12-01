@@ -50,8 +50,10 @@ const fmtPctAbs = (v, d = 0) => (num(v) ? (v * 100).toFixed(d) + "%" : "–");
 
 // ---------- data access ----------
 const raw = (repo, f) => D.series[repo][FI[f]];
-const locF = () => (S.basis === "code" ? "loc_code" : "loc_all");
-const churnF = () => (S.basis === "code" ? "churn_code" : "churn_all");
+const LOC_FIELD = { code: "loc_code", all: "loc_all", src: "org_src", test: "org_test" };
+const BASIS_WORD = { code: "code", all: "text", src: "source", test: "test code" };
+const locF = () => LOC_FIELD[S.basis];
+const churnF = () => (S.basis === "all" ? "churn_all" : "churn_code");   // churn isn't split by test/source
 function scopeRepos() {
   return D.repos.filter((r) => S.langs.has(r.language)).map((r) => r.repo);
 }
@@ -104,6 +106,7 @@ function yoySeries(repo) {
   return rng(a.map((v, i) => (i >= 12 && num(v) && num(a[i - 12]) && a[i - 12] > 0 ? (v - (C[i] - C[i - 12])) / a[i - 12] - 1 : null)));
 }
 function turnoverSeries(repo) {
+  if (S.basis === "src" || S.basis === "test") return rng(M.map(() => null));   // churn isn't split, so no ratio
   const c = stepChurn(repo), l = raw(repo, locF());
   return rng(c.map((_, i) => {
     if (i < 12) return null;
@@ -223,7 +226,7 @@ function renderTiles(repos) {
   const pX = median(repos.map((r) => ratio(decompRepo(r).prod, W)));
   const tiles = [
     ["Median codebase growth", fmtX(medX), `${M[S.from]} → ${M[S.to]}`],
-    ["Median growth rate", num(medX) && yrs > 0 ? fmtPct(Math.pow(medX, 1 / yrs) - 1, 1) + "/yr" : "–", "compound annual, lines of " + (S.basis === "code" ? "code" : "text")],
+    ["Median growth rate", num(medX) && yrs > 0 ? fmtPct(Math.pow(medX, 1 / yrs) - 1, 1) + "/yr" : "–", "compound annual, lines of " + BASIS_WORD[S.basis]],
     ["Total lines, " + repos.length + " repos", fmtN(tot1), `from ${fmtN(tot0)} (${fmtX(tot1 / tot0)})`],
     ["Yearly churn vs size", fmtPctAbs(turn), "median repo, trailing 12 mo at " + M[S.to]],
     ["Merged PRs", fmtX(cX), `median repo, last ${W.w} vs first ${W.w} mo`],
@@ -262,7 +265,7 @@ function renderLoc(repos) {
   setOpt("c-loc", o);
   const last = agg[agg.length - 1];
   $("t-loc").textContent = idx
-    ? `${aggName === "Total" ? "Combined" : "The median repo's"} ${S.basis === "code" ? "code" : "text"} grew to ${num(last) ? (last / 100).toFixed(2) + "×" : "–"} its ${M[S.from]} size by ${M[S.to]}.`
+    ? `${aggName === "Total" ? "Combined" : "The median repo's"} ${BASIS_WORD[S.basis]} grew to ${num(last) ? (last / 100).toFixed(2) + "×" : "–"} its ${M[S.from]} size by ${M[S.to]}.`
     : `${aggName}: ${fmtN(agg[0], 2)} → ${fmtN(last, 2)} lines.`;
 }
 
@@ -312,6 +315,7 @@ function renderTurnover(repos) {
   const v = med.filter(num);
   $("t-turn").textContent = v.length >= 2
     ? `In the 12 months to ${M[S.to]}, the median repo changed lines equal to ${fmtPctAbs(v[v.length - 1])} of its size. The first full 12-month window in range read ${fmtPctAbs(v[0])}.`
+    : S.basis === "src" || S.basis === "test" ? "Churn isn't split into source and tests. Switch Lines to Code to see this chart."
     : "Needs at least 12 months of churn data.";
 }
 
@@ -510,7 +514,7 @@ function renderDetail() {
     if (opt.scale) o.yAxis.scale = true;
     setOpt(id, o);
   };
-  one("d-loc", locSeries(r), (v) => fmtN(v, 2), { name: S.basis === "code" ? "Code lines" : "Text lines", scale: true });
+  one("d-loc", locSeries(r), (v) => fmtN(v, 2), { name: { code: "Code lines", all: "Text lines", src: "Organic source lines", test: "Organic test lines" }[S.basis], scale: true });
   const evIdx = (D.events[r] || []).map(([i]) => i - S.from).filter((i) => i >= 0 && i <= S.to - S.from);
   if (evIdx.length) charts["d-loc"].setOption({ series: [{ markPoint: {
     symbol: "circle", symbolSize: 9, label: { show: false },
@@ -600,7 +604,7 @@ function readHash() {
   const all = D.repos.map((r) => r.language);
   S.langs = new Set(p.get("lang") ? p.get("lang").split(",").filter((l) => all.includes(l)) : all);
   if (!S.langs.size) S.langs = new Set(all);
-  S.basis = p.get("basis") === "all" ? "all" : "code";
+  S.basis = ["all", "src", "test"].includes(p.get("basis")) ? p.get("basis") : "code";
   S.agg = p.get("agg") === "total" ? "total" : "median";
   S.smooth = [1, 3, 6].includes(+p.get("smooth")) ? +p.get("smooth") : 3;
   S.locmode = ["abs", "onset"].includes(p.get("loc")) ? p.get("loc") : "index";

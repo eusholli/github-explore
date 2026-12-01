@@ -1,0 +1,67 @@
+{
+ "appwrite/appwrite": {
+  "months": {
+   "2026-01": {
+    "added_code": 198604,
+    "ai_added_code": 0,
+    "net_code": 156168,
+    "net_test": 0
+   },
+   "2026-02": {
+    "added_code": 57897,
+    "ai_added_code": 2,
+    "net_code": 35954,
+    "net_test": 254
+   },
+   "2026-03": {
+    "added_code": 53770,
+    "ai_added_code": 0,
+    "net_code": 29068,
+    "net_test": 333
+   },
+   "2026-04": {
+    "added_code": 38749,
+    "ai_added_code": 591,
+    "net_code": 19684,
+    "net_test": 0
+   },
+   "2026-05": {
+    "added_code": 115021,
+    "ai_added_code": 231,
+    "net_code": 73983,
+    "net_test": 0
+   },
+   "2026-06": {
+    "added_code": 250233,
+    "ai_added_code": 10567,
+    "net_code": 194874,
+    "net_test": 871
+   },
+   "2026-07": {
+    "added_code": 187134,
+    "ai_added_code": 2974,
+    "net_code": 116521,
+    "net_test": 202
+   },
+   "2026-08": {
+    "added_code": 154221,
+    "ai_added_code": 30595,
+    "net_code": 115018,
+    "net_test": 10330
+   },
+   "2026-09": {
+    "added_code": 139084,
+    "ai_added_code": 58966,
+    "net_code": 71012,
+    "net_test": 9364
+   },
+   "2026-10": {
+    "added_code": 80548,
+    "ai_added_code": 22569,
+    "net_code": 60011,
+    "net_test": 616
+   }
+  },
+  "sha": "a17e2249"
+ }
+}

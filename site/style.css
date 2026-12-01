@@ -248,3 +248,16 @@ td .key { display: inline-block; width: 12px; height: 2px; vertical-align: middl
   .mapwrap { grid-template-columns: 1fr; }
   .mapcard { border-left: 0; border-top: 1px solid var(--border); padding: 10px 0 0; }
 }
+
+/* executive summary page (summary.html, built by `ghx site`) */
+.doc { max-width: 760px; margin: 0 auto; padding: 28px 24px 64px; font-size: 15px; line-height: 1.6; }
+.doc h1 { font-size: 26px; line-height: 1.25; margin: 8px 0 8px; }
+.doc h2 { font-size: 19px; margin: 36px 0 8px; }
+.doc h3 { font-size: 15px; margin: 28px 0 8px; color: var(--text-primary); }
+.doc p, .doc li { margin: 0 0 10px; }
+.doc table { border-collapse: collapse; width: 100%; font-size: 13px; margin: 8px 0 18px; }
+.doc th, .doc td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.doc img { max-width: 100%; height: auto; background: #fff; border-radius: 6px; margin: 8px 0; }
+.doc hr { border: 0; border-top: 1px solid var(--border); margin: 32px 0; }
+.doc .back { font-size: 13px; }
+.top .links { display: flex; gap: 10px; align-items: center; }

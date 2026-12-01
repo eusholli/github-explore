@@ -19,7 +19,10 @@
     <h1>Codebase growth explorer</h1>
     <p class="sub" id="subtitle">Measured lines of code, change rate and PR volume in large, org-owned GitHub codebases.</p>
   </div>
-  <button id="theme" class="ghost" type="button" aria-label="Toggle dark mode">Theme: auto</button>
+  <div class="links">
+    <a href="summary.html">Executive summary →</a>
+    <button id="theme" class="ghost" type="button" aria-label="Toggle dark mode">Theme: auto</button>
+  </div>
 </header>
 <div class="tabs" id="tabs" role="tablist" aria-label="View">
   <button role="tab" data-v="adoption">AI adoption</button>
@@ -55,6 +58,8 @@
     <span class="flabel">Lines</span>
     <div class="seg" id="basis">
       <button data-v="code">Code</button>
+      <button data-v="src" title="Organic non-test code: one-off bulk commits removed, or re-timed where reviewed by hand">Source (organic)</button>
+      <button data-v="test" title="Organic test code: one-off bulk commits removed, or re-timed where reviewed by hand">Tests (organic)</button>
       <button data-v="all">All text</button>
     </div>
   </div>
@@ -215,6 +220,7 @@
         <li><b>PR counts:</b> exact monthly opened and merged counts from GitHub search. The "non-automation" count removes the Dependabot, Renovate and similar bot share, estimated from the sample.</li>
         <li><b>PR size:</b> lines added + deleted for up to 50 merged PRs per repo-month (the first 50 GitHub search results), excluding automation PRs. When a repo merges more than 50 PRs in a month, size is a sample estimate. "PR lines" = non-automation merged PRs × median size, which understates the total because PR sizes are right-skewed. Compare it with the exact git churn line.</li>
         <li><b>Step changes:</b> a month is flagged as a step change when its net code change is ≥5% of the codebase, ≥20k lines and ≥4× the repo's typical monthly change in the surrounding year. Sustained fast growth is therefore not flagged. These are usually repo merges, vendored imports or regenerated code. "Remove" subtracts those months' net change from LOC and their size from churn, which leaves organic growth. It applies to code lines only.</li>
+        <li><b>Source / Tests (organic):</b> code lines split into test code (by path: <code>tests/</code>, <code>*_test.go</code>, <code>*.spec.ts</code>…) and the rest. Single commits of ≥100k lines and ≥5% of the codebase are removed as one-off imports, except four 2026 commits reviewed by hand: Appwrite's console rebuild and OpenBB V5 were written in the repo over months and landed in one commit, so they are kept and spread back over the months the work was done; the VS Code Copilot and PostHog desktop-app imports are removed. The step-change toggle doesn't apply to these series. See the <a href="summary.html">executive summary</a>.</li>
         <li><b>AI onset</b> is the repo's first month of sustained visible coding-agent use (see the AI adoption tab). <b>Before → after</b> compares onset → the end of the range ("after") with the same number of months, up to 12, ending the month before onset ("before"). Both are annualised. Repos with fewer than 6 months since onset are too recent to judge. Repos with no visible markers are measured around the median adopter onset as a control, so that changes common to the whole sample in 2025–26 aren't credited to AI.</li>
         <li><b>Aggregate:</b> "Median repo" takes each repo's own indexed series and plots the median across repos, so one giant repo can't dominate. "Total" sums across repos.</li>
       </ul>

@@ -155,6 +155,58 @@ def _adoption_md(con) -> list[str]:
     return md
 
 
+def _organic_md(con, out_dir: Path) -> list[str]:
+    """Organic-growth event study (needs the re-counted LOC columns) + the outlier audit file."""
+    from .organic import audit_md, headline_md, run
+    series, onsets, _ = run(con)
+    if not series:
+        return []
+    (out_dir / "loc_audit.md").write_text(audit_md(con, series, onsets))
+    _organic_by_year_chart(series, out_dir / "organic_growth.png")
+    return ["", "Narrative write-up of these results: [executive summary](executive_summary.md).", ""] + \
+        headline_md(series, onsets) + [
+        "", "![Organic growth per month by year](organic_growth.png)", "",
+        "Four 2026 bulk commits were reviewed by hand: Appwrite's console rebuild and OpenBB V5 were written in "
+        "the repo over months and landed in one commit, so they are kept and re-timed to the months the work was "
+        "done; the VS Code Copilot and PostHog desktop-app imports are removed. Reasons per commit are in the audit.",
+        "", f"Per-repo detail and everything removed: [LOC outlier audit](loc_audit.md) "
+        f"({len(series)} repos measured).", ""]
+
+
+def _organic_by_year_chart(series: dict, path: Path) -> None:
+    """Pooled organic source and test lines added per month, averaged within each calendar year."""
+    src: dict[int, float] = {}
+    tst: dict[int, float] = {}
+    mon: dict[int, set] = {}
+    for s in series.values():
+        for m, a, b in zip(s.months[1:], s.org_net_src[1:], s.org_net_test[1:]):
+            src[m.year] = src.get(m.year, 0) + a
+            tst[m.year] = tst.get(m.year, 0) + b
+            mon.setdefault(m.year, set()).add(m.month)
+    years = sorted(src)
+    ys = np.array([src[y] / len(mon[y]) / 1e3 for y in years])
+    yt = np.array([tst[y] / len(mon[y]) / 1e3 for y in years])
+    base = float(np.mean([v for y, v in zip(years, ys) if y <= 2024]))
+    fig, ax = plt.subplots(figsize=(9, 4.2))
+    x = np.arange(len(years))
+    for off, vals, color, label in ((-0.2, ys, SERIES[0], "Source"), (0.2, yt, "#bdbdb5", "Tests")):
+        bars = ax.bar(x + off, vals, 0.38, color=color, label=label)
+        ax.bar_label(bars, labels=[f"{v:,.0f}" for v in vals], fontsize=8, color=MUTED, padding=2)
+    ax.set_xticks(x, [str(y) + (f"\n(Jan–{date(2000, max(mon[y]), 1):%b})" if len(mon[y]) < 12 else "")
+                      for y in years])
+    ax.set_title(f"Organic source growth in {years[-1]} ran at {ys[-1] / base:.1f}× its 2021–24 pace",
+                 loc="left", color=TEXT, fontsize=12, fontweight="bold")
+    ax.set_ylabel("Net lines added per month (thousands)", color=MUTED)
+    ax.grid(axis="y", color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+    for sp in ["top", "right", "left"]:
+        ax.spines[sp].set_visible(False)
+    ax.spines["bottom"].set_color(GRID)
+    ax.tick_params(colors=MUTED, labelsize=9)
+    ax.legend(frameon=False, loc="upper left", fontsize=9)
+    _save(fig, path)
+
+
 def pilot_report(con, out: str | None = None) -> str:
     out_dir = Path(out) if out else ROOT / "reports" / "pilot"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -286,6 +338,7 @@ def pilot_report(con, out: str | None = None) -> str:
     for k, label in [("merged", "Non-automation merged PRs (est.)"), ("commits", "Commits"), ("lines", "Non-automation PR lines changed (est.)")]:
         a, t = gate[k]
         md.append(f"| {label} | {a:.0f} | {t:.0f} | {100 * (a / t - 1):+.0f}% |")
+    md[5:5] = _organic_md(con, out_dir)
     dr = _dose_response(con)
     c_un = con.execute(f"""WITH grp AS ({GROUP_SQL})
         SELECT median(additions + deletions) FILTER (year(month) = 2024), median(additions + deletions) FILTER (year(month) = 2026)

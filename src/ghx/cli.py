@@ -45,6 +45,9 @@ def main() -> None:
     r = sub.add_parser("report", help="write the pilot report to reports/pilot")
     r.add_argument("--out", default=None)
     sub.add_parser("export", help="export tables/views to data/exports/*.parquet")
+    o = sub.add_parser("organic", help="organic LOC growth: level shifts, AI-onset event study, outlier audit")
+    o.add_argument("--profiles", action="store_true",
+                   help="first rebuild data/shift_profiles.json for re-dated shifts (needs kept clones)")
 
     a = p.parse_args()
     con = store.connect()
@@ -73,9 +76,7 @@ def main() -> None:
         from .loc import run
         repos = a.repo or [r[0] for r in con.execute(
             "SELECT repo FROM repos WHERE selected ORDER BY stars DESC").fetchall()]
-        if a.redo:
-            con.execute("DELETE FROM repo_loc_month WHERE list_contains(?, repo)", [repos])
-        run(con, repos, a.end or last_full_month(), keep=a.keep, workers=a.workers)
+        run(con, repos, a.end or last_full_month(), keep=a.keep, workers=a.workers, redo=a.redo)
     elif a.cmd == "reclassify":
         from .ai_markers import reclassify_ai, reclassify_automation
         print(f"marked {reclassify_automation(con)} sample rows as automation")
@@ -93,6 +94,16 @@ def main() -> None:
     elif a.cmd == "report":
         from .report import pilot_report
         print(pilot_report(con, a.out))
+    elif a.cmd == "organic":
+        from .organic import audit_md, build_profiles, headline_md, run
+        from .store import ROOT
+        if a.profiles:
+            print(f"profiles: {', '.join(build_profiles())}")
+        series, onsets, _ = run(con)
+        path = ROOT / "reports" / "pilot" / "loc_audit.md"
+        path.write_text(audit_md(con, series, onsets))
+        print("\n".join(headline_md(series, onsets)))
+        print(f"\naudit: {path}")
     elif a.cmd == "export":
         for path in store.export(con):
             print(path)

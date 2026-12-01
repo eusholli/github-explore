@@ -103,6 +103,31 @@ CREATE TABLE IF NOT EXISTS repo_loc_month (
     PRIMARY KEY (repo, month)
 );
 ALTER TABLE repo_loc_month ADD COLUMN IF NOT EXISTS top_dirs TEXT;
+ALTER TABLE repo_loc_month ADD COLUMN IF NOT EXISTS loc_test BIGINT;
+ALTER TABLE repo_loc_month ADD COLUMN IF NOT EXISTS added_test BIGINT;
+ALTER TABLE repo_loc_month ADD COLUMN IF NOT EXISTS deleted_test BIGINT;
+ALTER TABLE repo_loc_month ADD COLUMN IF NOT EXISTS gross_added_test BIGINT;
+ALTER TABLE repo_loc_month ADD COLUMN IF NOT EXISTS gross_deleted_test BIGINT;
+ALTER TABLE repo_loc_month ADD COLUMN IF NOT EXISTS excluded_lines BIGINT;
+ALTER TABLE repo_loc_month ADD COLUMN IF NOT EXISTS ai_commits INTEGER;
+ALTER TABLE repo_loc_month ADD COLUMN IF NOT EXISTS ai_added BIGINT;
+ALTER TABLE repo_loc_month ADD COLUMN IF NOT EXISTS ai_deleted BIGINT;
+ALTER TABLE repo_loc_month ADD COLUMN IF NOT EXISTS ai_added_code BIGINT;
+ALTER TABLE repo_loc_month ADD COLUMN IF NOT EXISTS ai_deleted_code BIGINT;
+ALTER TABLE repo_loc_month ADD COLUMN IF NOT EXISTS ai_added_test BIGINT;
+ALTER TABLE repo_loc_month ADD COLUMN IF NOT EXISTS ai_by_agent TEXT;
+ALTER TABLE repo_loc_month ADD COLUMN IF NOT EXISTS bot_added_code BIGINT;
+ALTER TABLE repo_loc_month ADD COLUMN IF NOT EXISTS bot_deleted_code BIGINT;
+ALTER TABLE repo_loc_month ADD COLUMN IF NOT EXISTS max_commit_net BIGINT;
+ALTER TABLE repo_loc_month ADD COLUMN IF NOT EXISTS max_commit_sha TEXT;
+ALTER TABLE repo_loc_month ADD COLUMN IF NOT EXISTS max_commit_test BIGINT;
+
+-- Generated/vendored path rules applied per repo (.gitattributes linguist-* + repo-specific rules).
+CREATE TABLE IF NOT EXISTS repo_loc_meta (
+    repo            TEXT PRIMARY KEY,
+    generated_globs TEXT,      -- JSON list of patterns marked generated/vendored
+    measured_at     TIMESTAMP DEFAULT now()
+);
 
 -- LOC by top-two-level directory at the first and last measured snapshot (dirs >= 1k lines).
 CREATE TABLE IF NOT EXISTS repo_loc_dir (

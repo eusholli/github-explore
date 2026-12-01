@@ -5,6 +5,33 @@ time: measured lines of code, exact default-branch churn, and merged-PR count ×
 size. It also records how much of that work carries a visible AI-agent marker.
 The results are published as an interactive static site in `site/`.
 
+## Findings so far
+
+150 of GitHub's largest organisation-owned codebases, Jan 2021 – Oct 2026. The
+narrative write-up is the
+**[executive summary](reports/pilot/executive_summary.md)** (also built into
+the site as `summary.html`). Full tables are in the
+[pilot report](reports/pilot/README.md).
+
+- **Before AI, growth was steady.** Pooled organic source growth stayed
+  between 0.6M and 0.75M lines a month every year from 2021 to 2024.
+- **In 2026 it ran at about 4× that pace** (2.9M lines a month), with test
+  code growing as fast as source. 118 of 150 repos have passed their AI onset.
+- **Adopters grew faster than repos that hadn't adopted yet**, measured in the
+  same calendar months. Organic source growth rose **+95** points of each repo's
+  own 2021–24 monthly average (90% CI +62 … +163), and tests rose +234. About
+  four in five adopters end up above their controls.
+- **The effect is uneven.** Repos where agents are embedded in daily work show
+  +492, against +79 to +118 for lighter use. Commercial product repos moved most
+  and big-tech-maintained projects least.
+- **Bulk commits need reviewing by hand.** Four 2026 commits of over 600K lines
+  were checked one by one. Appwrite's console rebuild and OpenBB V5 were
+  agent-heavy work done in the repo over months, then landed in one commit, so
+  they are kept and re-timed to when the work was done. The VS Code Copilot and
+  PostHog desktop-app imports are removed. Reasons are in
+  [`loc_audit.md`](reports/pilot/loc_audit.md) and `SHIFT_OVERRIDES` in
+  `src/ghx/organic.py`.
+
 ## Pipeline
 
 ```bash
@@ -13,7 +40,9 @@ uv run ghx discover            # GitHub search sliced by star range, about 5k ca
 uv run ghx select --n 200      # top-n by stars among large (>=50 MB), PR-driven (>=3k merged), org-owned, pre-2021, one repo per org
 uv run ghx crawl --from 2021-01  # exact monthly counts + 50 PR / 50 commit samples per repo-month (resumable)
 uv run ghx loc                 # shallow-clone each repo, measure month-end LOC + exact churn, delete the clone
-uv run ghx site                # site/data/data.json for the static explorer
+uv run ghx organic --profiles  # organic LOC + AI-onset event study -> reports/pilot/loc_audit.md
+                               # (--profiles rebuilds data/shift_profiles.json from kept clones; needs `ghx loc --keep`)
+uv run ghx site                # site/data/data.json + site/summary.html for the static explorer
 uv run ghx orgs                # org profiles for company targeting
 uv run ghx report              # reports/pilot/README.md + charts
 uv run ghx export              # data/exports/*.parquet (committed; data/ghx.duckdb is gitignored)
@@ -42,10 +71,34 @@ generated code (see `EXCLUDE_GLOBS` in `src/ghx/loc.py`). `loc_code` counts
 source-code extensions only. `loc_all` counts all text. Pass `--keep` to keep
 clones and `--redo` to re-measure.
 
+## Organic growth (`ghx organic`)
+
+Organic LOC splits code lines into test code (by path) and source, then removes
+level shifts: single commits of at least 100K lines and 5% of the codebase,
+which are usually imports, repo merges or code generation. A shift can be
+overridden by its commit sha in `SHIFT_OVERRIDES`:
+
+- `remove`: the default.
+- `spread`: spread the shift evenly over a month range.
+- `redate`: allocate the shift by the author months of the merged branch's
+  commits, read from a kept clone into `data/shift_profiles.json`.
+
+Totals are conserved, so only the timing changes. The event study then compares
+each adopting repo, after its AI onset, with repos not yet adopted in the same
+month.
+
+AI line shares count disclosure, not use. A squash commit that quotes a
+sub-PR's AI trailer tags every line in it as AI. A merge commit doesn't show
+the markers on the branch it merges. Shift months are therefore left out of the
+AI share.
+
 ## Static site (GitHub Pages)
 
 `site/` is a self-contained static page: `index.html`, `app.js`, `style.css`,
-`data/data.json` and ECharts from a CDN. Preview it locally:
+`data/data.json` and ECharts from a CDN. `ghx site` also renders
+`reports/pilot/executive_summary.md` into `site/summary.html`, which the header
+links to; edit the markdown, not the HTML. The **Lines** filter includes
+*Source (organic)* and *Tests (organic)*. Preview it locally:
 
 ```bash
 uv run ghx site && python -m http.server -d site 8000   # http://localhost:8000
