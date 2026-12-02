@@ -93,3 +93,43 @@ def test_reset_repos_are_annotated_and_blank_in_csv():
             assert r["note"] and r["churn_share_of_size_12mo_pct"] == "" and r["loc_x_end_vs_start"] == ""
     for repo in REPO_NOTES:
         assert rows[repo]["note"] == REPO_NOTES[repo]
+
+
+QUADRANT_BULLETS = {"Disclosed adopters": "Disclosed adopter", "Hidden adopters": "Hidden adopter?",
+                    "Marker-only": "Marker-only", "Holdouts": "Holdout"}
+
+
+@needs_site
+def test_summary_quadrants_match_repos_csv():
+    """Counts and named examples in the summary's quadrant bullets must agree with repos.csv."""
+    from ghx.site import SUMMARY_MD
+    md = SUMMARY_MD.read_text()
+    rows = list(csv.DictReader(open(SITE_DIR / "data" / "repos.csv")))
+    by_name = {}
+    for r in rows:
+        by_name.setdefault(r["repo"].split("/")[1].lower(), set()).add(r["ai_quadrant"])
+        by_name.setdefault(r["org"].lower(), set()).add(r["ai_quadrant"])
+    for label, quad in QUADRANT_BULLETS.items():
+        m = re.search(r"^- \*\*%s \((\d+)\):\*\*(.*)$" % re.escape(label), md, re.M)
+        assert m, label
+        assert int(m.group(1)) == sum(r["ai_quadrant"] == quad for r in rows), label
+        ex = re.search(r"Examples are (.+?)\.\s*$", m.group(2))
+        for name in re.split(r",\s*|\s+and\s+", ex.group(1)) if ex else []:
+            key = {"llvm": "llvm-project"}.get(name.lower(), name.lower())
+            assert quad in by_name.get(key, set()), f"{name} is not a {quad} in repos.csv"
+
+
+@needs_site
+def test_stage_table_reproduces_from_csv():
+    from ghx.agent import stage_table
+    D = json.loads((SITE_DIR / "data" / "data.json").read_text())
+    rows = repo_rows(D, INDEX.read_text())
+    t = stage_table(rows, D)
+    assert t["columns"][0] == "Embedded" and t["columns"][-1] == "All"
+    assert sum(t["sizes"][:-1]) == t["sizes"][-1] == len(rows)
+    for r in t["rows"]:
+        assert all(n <= size for (_, n), size in zip(r["cells"], t["sizes"])), r["label"]
+    assert 0 < t["share"]["share"] <= 1
+    doc = INDEX.read_text()
+    assert 'id="stage-tbl"' in doc
+    assert "Median repo by adoption stage" in (SITE_DIR / "data" / "README.md").read_text()

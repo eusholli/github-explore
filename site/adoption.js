@@ -157,7 +157,23 @@ function renderATime(P) {
     (P.takeoff !== null ? `Use takes off in ${ym(M[P.takeoff])}, the first month the marked share passed 2% and was more than double its average over the previous 3 months (${pct(P.prev3)} → ${pct(P.share[P.takeoff])}). It reaches ${pct(P.share[M.length - 1])} by ${ym(M[M.length - 1])}. ` : "") +
     (() => { const tot = ags.map((g) => [g, P[g].slice(S.from, S.to + 1).reduce((x, y) => x + y, 0)]).sort((x, y) => y[1] - x[1]);
       const all = tot.reduce((x, y) => x + y[1], 0);
-      return all ? `${AG_LABEL[tot[0][0]]} accounts for ${pct(tot[0][1] / all, 0)} of marked items, ${AG_LABEL[tot[1][0]]} for ${pct(tot[1][1] / all, 0)}.` : ""; })();
+      return all ? `${AG_LABEL[tot[0][0]]} accounts for ${pct(tot[0][1] / all, 0)} of marked items, ${AG_LABEL[tot[1][0]]} for ${pct(tot[1][1] / all, 0)}. ` : ""; })() +
+    agentMixShift(P, ags);
+}
+
+// agent mix in the first agent-era calendar year vs the last month in range, top two agents of each
+function agentMixShift(P, ags) {
+  const y0 = M.findIndex((m) => m >= "2025-01"), last = S.to;
+  const y1 = M.findIndex((m) => m >= "2026-01") - 1;
+  if (y0 < 0 || y1 < y0 || last <= y1 || S.from > y0) return "";
+  const mix = (a, b) => { const t = ags.map((g) => [g, P[g].slice(a, b + 1).reduce((x, y) => x + y, 0)]); const all = t.reduce((x, y) => x + y[1], 0);
+    return all ? t.sort((x, y) => y[1] - x[1]).map(([g, v]) => [g, v / all]) : null; };
+  const m0 = mix(y0, y1), m1 = mix(last, last);
+  if (!m0 || !m1) return "";
+  const f = (m) => m.slice(0, 2).map(([g, v]) => `${AG_LABEL[g]} ${pct(v, 0)}`).join(", ");
+  const share = (m, g) => pct((m.find((x) => x[0] === g) || [g, 0])[1], 0);
+  return `The mix has moved fast: in ${M[y0].slice(0, 4)} the leaders were ${f(m0)}; in ${ym(M[last])} they were ${f(m1)} (${AG_LABEL[m0[0][0]]} ${share(m1, m0[0][0])}). ` +
+    `Part of that shift is disclosure, not use: some tools add a co-author trailer by default (Claude Code), while others, such as editor autocomplete, leave no trace.`;
 }
 
 // ---------- 2 · repos past onset ----------

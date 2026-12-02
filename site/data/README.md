@@ -58,6 +58,31 @@ Use [`data.json`](data.json) for full monthly series. Machine-readable version o
 | `growth_after_onset_pct_yr` | From the explorer's growth table (default view: full range, code lines, step changes kept). Annualised code growth from onset to the end, %. |
 | `growth_change_pts` | From the explorer's growth table (default view: full range, code lines, step changes kept). After minus before, percentage points. |
 
+## Median repo by adoption stage
+
+Medians of the repos.csv columns by `ai_stage` (the explorer's growth view, section 5, shows the same table).
+
+| Median repo | Embedded (24) | Adopting (33) | Experimenting (61) | None yet (32) | All (150) | From repos.csv |
+|---|---|---|---|---|---|---|
+| Code growth after onset minus before, pts | +37.5 pts (24) | +18.4 pts (30) | +14.8 pts (47) | – | +21.1 pts (101) | `growth_change_pts` |
+| Code growth before onset, % a year | 22.4% (24) | 15.1% (30) | 10.2% (47) | – | 15.1% (101) | `growth_before_onset_pct_yr` |
+| Code growth after onset, % a year | 74.5% (24) | 35.2% (30) | 26.3% (47) | – | 37.2% (101) | `growth_after_onset_pct_yr` |
+| Organic source lines added a month, Jan–Oct 2026 vs 2021–24 | ×6.38 (24) | ×2.32 (28) | ×2.70 (58) | ×2.30 (30) | ×2.76 (140) | `org_src_per_mo_latest_year` / `org_src_per_mo_2021_24`, both > 0 |
+| Organic test lines added a month, Jan–Oct 2026 vs 2021–24 | ×11.36 (24) | ×4.35 (32) | ×3.55 (56) | ×2.60 (29) | ×4.38 (141) | `org_test_per_mo_latest_year` / `org_test_per_mo_2021_24`, both > 0 |
+| Merged PRs a month, Jan–Oct 2026 vs 2024 | ×1.84 (24) | ×1.37 (33) | ×1.22 (61) | ×1.15 (32) | ×1.31 (150) | `prs_merged_per_mo_latest_year` / `prs_merged_per_mo_2024` |
+| Median PR size, Jan–Oct 2026 vs 2024 | ×2.02 (24) | ×1.97 (33) | ×1.53 (61) | ×1.34 (32) | ×1.64 (150) | `pr_median_lines_latest_year` / `pr_median_lines_2024` |
+| PR line volume (merged PRs × average PR size), Jan–Oct 2026 vs 2024 | ×3.40 (24) | ×1.98 (33) | ×1.74 (61) | ×1.21 (32) | ×1.77 (150) | merged-PR ratio × `pr_mean_lines_latest_year` / `pr_mean_lines_2024` |
+| Merged PRs, last 12 months vs 2021 | ×1.90 (24) | ×1.61 (31) | ×1.74 (61) | ×1.18 (31) | ×1.67 (147) | `merged_prs_x` |
+| Median PR size, last 12 months vs 2021 | ×1.63 (24) | ×1.98 (31) | ×1.65 (61) | ×1.18 (31) | ×1.63 (147) | `pr_size_x` |
+| PR lines (merged PRs × median size), last 12 months vs 2021 | ×5.71 (24) | ×3.74 (31) | ×3.32 (61) | ×2.73 (31) | ×3.27 (147) | `pr_lines_x` |
+| Git churn (lines added + deleted), last 12 months vs 2021 | ×4.69 (24) | ×2.32 (33) | ×2.28 (61) | ×1.61 (32) | ×2.35 (150) | `git_churn_x` |
+| Lines changed in the last 12 months, % of codebase size | 78.0% (24) | 68.5% (32) | 48.0% (61) | 34.5% (32) | 57.0% (149) | `churn_share_of_size_12mo_pct` |
+| Codebase size, Oct 2026 vs Dec 2020 | ×6.55 (24) | ×3.52 (32) | ×2.52 (61) | ×1.73 (32) | ×2.78 (149) | `loc_x_end_vs_start` |
+
+The 24 Embedded repos (16% of the set) produced 50% of its organic source growth in Jan–Oct 2026 (39% without PostHog/posthog, the largest contributor): the sum of `org_src_per_mo_latest_year`.
+
+This table is fixed to the default view (all repos, full range, code lines, step changes kept) and does not follow the controls above. Each cell is the median across the repos in that stage, with n (repos that have a value) in brackets. Ratios compare each repo with its own past before taking the median, so one large repo cannot dominate. The first block uses calendar windows, the same as the executive summary; the second uses the explorer's growth-table windows (last 12 months vs 2021), the same as the `*_x` columns in repos.csv. The two windows give different ratios by design. Adjacent stages, Adopting and Experimenting most often, are close on several measures and swap order depending on the window, so read the stages as a gradient from Embedded to None yet, not as a strict ranking. Before/after onset growth is blank for repos with no onset or an onset under 6 months ago; for repos with no visible AI, section 5 measures the same change around the median adopter onset. Lines changed as a share of size uses all code lines, so it can differ slightly from section 4's map. Stages measure disclosed agent use; "None yet" means none visible.
+
 ## data.json
 
 Top-level keys:

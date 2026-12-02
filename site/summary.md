@@ -61,16 +61,16 @@ Whole-product rewrites and consolidations used to be multi-year projects. They n
 
 By language, Python adopters gained least (+46 points) against about +100 for TypeScript/JavaScript, but most language groups are too small to compare with confidence (Rust 6 repos, C/C++ 5).
 
-**Depth matters more than the label.** Repos where agents are embedded in day-to-day work grow far faster after onset (+492 points) than repos still experimenting (+118) or adopting (+79). PR size behaves the same way: up 121% where at least 10% of PRs carry markers, against 43–50% where markers are rare.
+**Depth matters more than the label.** Repos where agents are embedded in day-to-day work grow far faster after onset (+492 points) than repos still experimenting (+118) or adopting (+79). PR size behaves the same way: up 121% where at least 10% of PRs carry markers, against 43–50% where markers are rare. Embedded repos were already the fastest growers before onset, at about 22% a year against 10% for repos still experimenting, so what matters is how much their growth changed after onset, not how big they have become. The explorer's growth view (section 5) breaks every measure down by stage.
 
 **Disclosure and behaviour don't always line up.** We grouped repos by two questions: do PRs carry agent markers, and did PR size change?
 
 - **Disclosed adopters (62):** markers, and PRs grew.
 - **Hidden adopters (35):** PRs grew but carry almost no markers, so agents may be in use without disclosure.
 - **Marker-only (17):** markers appear but nothing changed. Examples are LLVM, PyTorch and CPython.
-- **Holdouts (36):** neither. Examples are Rust, Django, Godot and Kubernetes.
+- **Holdouts (36):** neither. Examples are Rust, Django, Godot and TensorFlow.
 
-**Concentration.** Growth is becoming more concentrated. The ten fastest-growing repos produced 36% of organic growth in 2021–24 and 50% in 2026. PostHog alone added 5.4M lines of organic source in 2026, about a fifth of the whole set's growth. The disclosed-AI share of added lines shows the same pattern: 1.8% for the median repo in October 2026, against 23% pooled.
+**Concentration.** Growth is becoming more concentrated. The ten fastest-growing repos produced 36% of organic growth in 2021–24 and 50% in 2026. PostHog alone added 5.4M lines of organic source in 2026, about a fifth of the whole set's growth. The 24 embedded repos, 16% of the set, produced half of its 2026 organic source growth (39% without PostHog). The disclosed-AI share of added lines shows the same pattern: 1.8% for the median repo in October 2026, against 23% pooled.
 
 ## What may be a problem, or needs re-thinking
 

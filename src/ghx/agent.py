@@ -20,6 +20,7 @@ import html
 import json
 import os
 import re
+import statistics
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -235,6 +236,140 @@ def repo_rows(D: dict, index_html: str) -> list[dict]:
     return out
 
 
+STAGE_TABLE_ID = "stage-tbl"
+
+
+def _ratio(a, b):
+    return a / b if a is not None and b is not None and a > 0 and b > 0 else None
+
+
+def stage_table(rows: list[dict], D: dict) -> dict:
+    """Median of each per-repo measure by adoption stage, computed only from repos.csv columns.
+
+    Every measure is listed, including the ones where the middle stages swap order, and each
+    cell carries its n (repos with a value), so the table can be reproduced from the CSV.
+    """
+    ly = f"{D['months'][-1][:4]}"
+    lyw = f"Jan–{_month_name(D['months'][-1])} {ly}"
+    stages = list(reversed(D["adoption"]["params"]["stages"]))  # Embedded first
+    g = lambda r, k: r.get(k)  # noqa: E731
+    measures = [
+        ("Code growth after onset minus before, pts", "pts", lambda r: g(r, "growth_change_pts"),
+         "`growth_change_pts`"),
+        ("Code growth before onset, % a year", "pct", lambda r: g(r, "growth_before_onset_pct_yr"),
+         "`growth_before_onset_pct_yr`"),
+        ("Code growth after onset, % a year", "pct", lambda r: g(r, "growth_after_onset_pct_yr"),
+         "`growth_after_onset_pct_yr`"),
+        (f"Organic source lines added a month, {lyw} vs 2021–24", "x",
+         lambda r: _ratio(g(r, "org_src_per_mo_latest_year"), g(r, "org_src_per_mo_2021_24")),
+         "`org_src_per_mo_latest_year` / `org_src_per_mo_2021_24`, both > 0"),
+        (f"Organic test lines added a month, {lyw} vs 2021–24", "x",
+         lambda r: _ratio(g(r, "org_test_per_mo_latest_year"), g(r, "org_test_per_mo_2021_24")),
+         "`org_test_per_mo_latest_year` / `org_test_per_mo_2021_24`, both > 0"),
+        (f"Merged PRs a month, {lyw} vs 2024", "x",
+         lambda r: _ratio(g(r, "prs_merged_per_mo_latest_year"), g(r, "prs_merged_per_mo_2024")),
+         "`prs_merged_per_mo_latest_year` / `prs_merged_per_mo_2024`"),
+        (f"Median PR size, {lyw} vs 2024", "x",
+         lambda r: _ratio(g(r, "pr_median_lines_latest_year"), g(r, "pr_median_lines_2024")),
+         "`pr_median_lines_latest_year` / `pr_median_lines_2024`"),
+        (f"PR line volume (merged PRs × average PR size), {lyw} vs 2024", "x",
+         lambda r: (lambda p, s: p * s if p and s else None)(
+             _ratio(g(r, "prs_merged_per_mo_latest_year"), g(r, "prs_merged_per_mo_2024")),
+             _ratio(g(r, "pr_mean_lines_latest_year"), g(r, "pr_mean_lines_2024"))),
+         "merged-PR ratio × `pr_mean_lines_latest_year` / `pr_mean_lines_2024`"),
+        ("Merged PRs, last 12 months vs 2021", "x", lambda r: g(r, "merged_prs_x"), "`merged_prs_x`"),
+        ("Median PR size, last 12 months vs 2021", "x", lambda r: g(r, "pr_size_x"), "`pr_size_x`"),
+        ("PR lines (merged PRs × median size), last 12 months vs 2021", "x", lambda r: g(r, "pr_lines_x"),
+         "`pr_lines_x`"),
+        ("Git churn (lines added + deleted), last 12 months vs 2021", "x", lambda r: g(r, "git_churn_x"),
+         "`git_churn_x`"),
+        ("Lines changed in the last 12 months, % of codebase size", "pct",
+         lambda r: g(r, "churn_share_of_size_12mo_pct"), "`churn_share_of_size_12mo_pct`"),
+        (f"Codebase size, {_month_name(D['months'][-1])} {ly} vs {_month_name(D['months'][0])} {D['months'][0][:4]}",
+         "x", lambda r: g(r, "loc_x_end_vs_start"), "`loc_x_end_vs_start`"),
+    ]
+    groups = [(s, [r for r in rows if r["ai_stage"] == s]) for s in stages] + [("All", rows)]
+    out = []
+    for label, unit, fn, src in measures:
+        cells = []
+        for _, rs in groups:
+            v = [x for x in (fn(r) for r in rs) if x is not None]
+            cells.append((statistics.median(v), len(v)) if v else (None, 0))
+        out.append({"label": label, "unit": unit, "source": src, "cells": cells})
+
+    # share of the set's organic source growth produced by Embedded repos, with and without the largest contributor
+    src = [(r["repo"], r["ai_stage"], r["org_src_per_mo_latest_year"] or 0) for r in rows]
+    tot = sum(v for _, _, v in src)
+    top = max(src, key=lambda x: x[2])
+    emb = sum(v for _, s, v in src if s == stages[0])
+    share = {"stage": stages[0], "year": lyw, "share": emb / tot if tot > 0 else None, "top": top[0],
+             "share_wo_top": ((emb - (top[2] if top[1] == stages[0] else 0)) / (tot - top[2])) if tot - top[2] > 0 else None,
+             "n": len([1 for _, s, _ in src if s == stages[0]]), "of": len(src)}
+    return {"columns": [s for s, _ in groups], "sizes": [len(rs) for _, rs in groups], "rows": out, "share": share}
+
+
+def _month_name(ym_: str) -> str:
+    return ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][int(ym_[5:7]) - 1]
+
+
+def _fmt(v, unit) -> str:
+    if v is None:
+        return "–"
+    if unit == "x":
+        return f"×{v:.2f}"
+    if unit == "pts":
+        return f"{v:+.1f} pts".replace("-", "−")
+    return f"{v:.1f}%"
+
+
+STAGE_NOTE = ("This table is fixed to the default view (all repos, full range, code lines, step changes kept) and does "
+              "not follow the controls above. Each cell is the median across the repos in that stage, with n (repos that have a value) in brackets. "
+              "Ratios compare each repo with its own past before taking the median, so one large repo cannot dominate. "
+              "The first block uses calendar windows, the same as the executive summary; the second uses the explorer's "
+              "growth-table windows (last 12 months vs 2021), the same as the `*_x` columns in repos.csv. The two windows "
+              "give different ratios by design. Adjacent stages, Adopting and Experimenting most often, are close on "
+              "several measures and swap order depending on the window, so read the stages as a gradient from Embedded to None yet, not as a "
+              "strict ranking. Before/after onset growth is blank for repos with no onset or an onset under 6 months ago; "
+              "for repos with no visible AI, section 5 measures the same change around the median adopter onset. "
+              "Lines changed as a share of size uses all code lines, so it can differ slightly from section 4's map. "
+              "Stages measure disclosed agent use; \"None yet\" means none visible.")
+
+
+def _share_sentence(t: dict) -> str:
+    s = t["share"]
+    if s["share"] is None:
+        return ""
+    wo = f" ({s['share_wo_top']:.0%} without {s['top']}, the largest contributor)" if s["share_wo_top"] is not None else ""
+    return (f"The {s['n']} {s['stage']} repos ({s['n'] / s['of']:.0%} of the set) produced {s['share']:.0%} of its "
+            f"organic source growth in {s['year']}{wo}: the sum of `org_src_per_mo_latest_year`.")
+
+
+def stage_table_md(t: dict) -> str:
+    head = "| Median repo | " + " | ".join(f"{c} ({n})" for c, n in zip(t["columns"], t["sizes"])) + " | From repos.csv |"
+    sep = "|---" * (len(t["columns"]) + 2) + "|"
+    body = [f"| {r['label']} | " + " | ".join(f"{_fmt(v, r['unit'])} ({n})" if v is not None else "–"
+                                              for v, n in r["cells"]) + f" | {r['source']} |" for r in t["rows"]]
+    return "\n".join([head, sep, *body]) + "\n\n" + _share_sentence(t) + "\n\n" + STAGE_NOTE
+
+
+def stage_table_html(t: dict) -> str:
+    md_code = lambda s: re.sub(r"`([^`]+)`", r"<code>\1</code>", html.escape(s, quote=False))  # noqa: E731
+    head = "<tr><th>Median repo</th>" + "".join(f"<th>{html.escape(c)} <span class=\"flabel\">({n})</span></th>"
+                                                for c, n in zip(t["columns"], t["sizes"])) + "</tr>"
+    body = "".join("<tr><td>" + html.escape(r["label"]) + "</td>" + "".join(
+        f"<td>{html.escape(_fmt(v, r['unit']))} <span class=\"flabel\">({n})</span></td>" if v is not None else "<td>–</td>"
+        for v, n in r["cells"]) + "</tr>" for r in t["rows"])
+    return (f'\n<div class="tablewrap short stage"><table id="{STAGE_TABLE_ID}"><thead>{head}</thead><tbody>{body}</tbody></table></div>\n'
+            f'<p class="take">{md_code(_share_sentence(t))}</p>\n<p class="note">{md_code(STAGE_NOTE)}</p>\n')
+
+
+def _stage_section(t: dict | None, title: str = "Median repo by adoption stage") -> str:
+    if not t:
+        return ""
+    return (f"## {title}\n\nMedians of the repos.csv columns by `ai_stage` "
+            f"(the explorer's growth view, section 5, shows the same table).\n\n{stage_table_md(t)}\n\n")
+
+
 def tiles(index_html: str, el_id: str) -> list[str]:
     out = []
     for k, v, d in re.findall(r'<div class="k">(.*?)</div>\s*<div class="v">(.*?)</div>\s*(?:<div class="d">(.*?)</div>)?',
@@ -256,7 +391,7 @@ def _concrete(doc: str, D: dict) -> str:
     return doc.replace("latest year to date", ly).replace("January to last_month of the latest year", ly)
 
 
-def data_readme(D: dict) -> str:
+def data_readme(D: dict, stages: dict | None = None) -> str:
     p = D["adoption"]["params"]
     fields = "\n".join(f"| {i} | `{f}` | {FIELD_DOCS[f][0]} | {FIELD_DOCS[f][1]} |" for i, f in enumerate(D["fields"]))
     summ = "\n".join(f"| `{k}` | {v} |" for k, v in ADOPTION_SUMMARY_DOCS.items())
@@ -277,7 +412,7 @@ Use [`data.json`](data.json) for full monthly series. Machine-readable version o
 |---|---|
 {cols}
 
-## data.json
+{_stage_section(stages)}## data.json
 
 Top-level keys:
 
@@ -340,7 +475,7 @@ def schema(D: dict) -> dict:
     }
 
 
-def llms_txt(D: dict, index_html: str, md: str) -> str:
+def llms_txt(D: dict, index_html: str, md: str, stages: dict | None = None) -> str:
     title, short = summary_parts(md)
     short = re.sub(r"\n(?=- )", "\n", short)
     a_t, g_t = tiles(index_html, "a-tiles"), tiles(index_html, "tiles")
@@ -362,7 +497,7 @@ def llms_txt(D: dict, index_html: str, md: str) -> str:
 
 The explorer's default view counts all code lines with one-off imports kept, over the full range. The executive summary uses organic lines (imports removed) and calendar windows, so the two can differ. For the story, quote the summary. To reproduce its typical-repo numbers, take the median across repos of the `*_2021_24` / `*_2024` and `*_latest_year` columns in data/repos.csv; sum `org_src_per_mo_*` for the all-repo totals.
 
-## Read first
+{_stage_section(stages, "Codebase growth by adoption stage")}## Read first
 
 - [Executive summary (markdown)](summary.md): the full story: the 2021-24 baseline, what changed after agents, how repos differ, risks. Also as [HTML](summary.html).
 - [Per-repo table](data/repos.csv): one row per repo: size, growth, PR volume and size, AI stage, onset, marker share, quadrant. Also as [JSON](data/repos.json).
@@ -425,14 +560,15 @@ def build_agent_files(site_dir: Path, base_url: str | None = None, prerender: bo
     written = []
 
     rows = repo_rows(D, doc)
+    stages = stage_table(rows, D)
     with open(site_dir / "data" / "repos.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)
     (site_dir / "data" / "repos.json").write_text(json.dumps(rows, ensure_ascii=False, indent=0))
-    (site_dir / "data" / "README.md").write_text(data_readme(D))
+    (site_dir / "data" / "README.md").write_text(data_readme(D, stages))
     (site_dir / "data" / "schema.json").write_text(json.dumps(schema(D), ensure_ascii=False, indent=1))
-    (site_dir / "llms.txt").write_text(llms_txt(D, doc, md))
+    (site_dir / "llms.txt").write_text(llms_txt(D, doc, md, stages))
     (site_dir / "robots.txt").write_text(f"User-agent: *\nAllow: /\n\nSitemap: {base}sitemap.xml\n")
     pages = ["", "summary.html", "summary.md", "llms.txt", "data/README.md", "data/repos.csv"]
     (site_dir / "sitemap.xml").write_text(
@@ -442,6 +578,7 @@ def build_agent_files(site_dir: Path, base_url: str | None = None, prerender: bo
     written += [site_dir / p for p in ("data/repos.csv", "data/repos.json", "data/README.md", "data/schema.json",
                                        "llms.txt", "robots.txt", "sitemap.xml")]
 
+    doc = _put_block(doc, "stages", stage_table_html(stages))
     doc = _put_block(doc, "head", "\n" + HEAD_LINKS
                      + f'<script type="application/ld+json">\n{jsonld(D, base)}\n</script>\n')
     doc = _put_block(doc, "intro",
